@@ -11,7 +11,10 @@ function verifyCsrf(req, res, next) {
   const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
   if (safeMethods.includes(req.method)) return next();
 
-  const token = req.body._csrf || req.headers['x-csrf-token'];
+  // Multipart bodies are parsed later by multer, so upload forms send the
+  // token in the query string instead.
+  const isMultipart = req.is('multipart/form-data');
+  const token = (isMultipart ? req.query._csrf : req.body && req.body._csrf) || req.headers['x-csrf-token'];
   if (!token || token !== req.session.csrfToken) {
     req.session.flash = { error: 'Security token invalid. Please try again.' };
     return res.redirect(req.headers.referer || '/');

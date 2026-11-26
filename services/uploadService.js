@@ -3,6 +3,16 @@ const sharp = require('sharp');
 const path = require('path');
 const supabase = require('../config/supabase');
 
+// HelloDeploy containers have 256 MB of RAM: keep libvips lean.
+sharp.concurrency(1);
+sharp.cache(false);
+
+// Matches HelloDeploy's Nginx client_max_body_size (10m). Per-type limits
+// (images 5 MB, documents 10 MB) are enforced in fileController.
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+// Reject decompression bombs: ~40 megapixels covers any normal photo.
+const MAX_INPUT_PIXELS = 40 * 1000 * 1000;
+
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_DOC_TYPES = [
   'application/pdf',
@@ -25,7 +35,7 @@ const ALLOWED_EXTENSIONS = new Set([
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024 },
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
   fileFilter(req, file, cb) {
     const allowed = [...ALLOWED_IMAGE_TYPES, ...ALLOWED_DOC_TYPES];
     const ext = path.extname(file.originalname).toLowerCase();
@@ -42,7 +52,7 @@ async function uploadFile(file, folder = 'uploads') {
   let storedName;
 
   if (isImage) {
-    buffer = await sharp(buffer).webp({ quality: 85 }).toBuffer();
+    buffer = await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS }).webp({ quality: 85 }).toBuffer();
     mimeType = 'image/webp';
     storedName = `${uid}.webp`;
   } else {
@@ -59,8 +69,6 @@ async function uploadFile(file, folder = 'uploads') {
 
   if (error) throw new Error(`Upload failed: ${error.message}`);
 
-  const { data: urlData } = supabase.storage.from(bucket).getPublicUrl(filePath);
-
   return {
     originalName: file.originalname,
     storedName,
@@ -68,7 +76,6 @@ async function uploadFile(file, folder = 'uploads') {
     mimeType,
     size: buffer.length,
     bucket,
-    publicUrl: urlData.publicUrl,
     isWebP: isImage,
     uploadedAt: new Date()
   };

@@ -3,6 +3,7 @@ const Task = require('../models/Task');
 const { notify, notifyMany } = require('../utils/notify');
 const { sendEmail } = require('../services/emailService');
 const { mentionEmail: mentionEmailHtml } = require('../services/emailTemplates');
+const { MANAGER_ROLES, isSystemAdmin } = require('../utils/roles');
 
 async function safeSend(to, subject, html) {
   try { await sendEmail(to, subject, html); }
@@ -74,7 +75,7 @@ async function addComment(req, res) {
 
 async function deleteComment(req, res) {
   const { projectId, taskId, commentId } = req.params;
-  const comment = await Comment.findById(commentId);
+  const comment = await Comment.findOne({ _id: commentId, task: req.task._id });
 
   if (!comment) {
     req.session.flash = { error: 'Comment not found.' };
@@ -82,14 +83,14 @@ async function deleteComment(req, res) {
   }
 
   const isAuthor = comment.author.toString() === req.user._id.toString();
-  const isAdmin = ['super_admin', 'project_lead'].includes(req.projectRole);
+  const isAdmin = MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user);
 
   if (!isAuthor && !isAdmin) {
     req.session.flash = { error: 'You cannot delete this comment.' };
     return res.redirect(`/projects/${projectId}/tasks/${taskId}`);
   }
 
-  await Comment.findByIdAndDelete(commentId);
+  await Comment.deleteOne({ _id: comment._id });
   req.session.flash = { success: 'Comment deleted.' };
   res.redirect(`/projects/${projectId}/tasks/${taskId}#comments`);
 }

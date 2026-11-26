@@ -1,3 +1,4 @@
+const { escapeHtml: esc } = require('../utils/escapeHtml');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const Comment = require('../models/Comment');
@@ -69,6 +70,8 @@ const STATUS_LABELS = {
   blocked: 'Blocked',
   archived: 'Archived'
 };
+
+const FILE_URL_TTL_SECONDS = 60 * 60;
 
 function getAvailableTransitions(projectRole, currentStatus) {
   return (TRANSITIONS[projectRole] || {})[currentStatus] || [];
@@ -160,7 +163,7 @@ async function createTask(req, res) {
       await sendTaskEmail(
         assignee.email,
         `You've been assigned to "${task.title}"`,
-        taskEmailHtml(assignee.fullName, `You have been assigned to <strong>${task.title}</strong> in <strong>${req.project.name}</strong>.`, taskPath)
+        taskEmailHtml(assignee.fullName, `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, taskPath)
       );
     }
   }
@@ -207,15 +210,15 @@ async function getTask(req, res) {
 
   const olderCount = showAllComments ? 0 : Math.max(0, totalComments - comments.length);
 
-  // For confidential tasks, replace permanent public URLs with short-lived signed URLs
-  if (task.isConfidential && files.length > 0) {
-    for (const f of files) {
-      try {
-        const { data } = await supabase.storage.from(f.bucket).createSignedUrl(f.filePath, 3600);
-        if (data?.signedUrl) f.publicUrl = data.signedUrl;
-      } catch (err) {
-        console.error('Signed URL error:', err.message);
-      }
+  // The storage bucket is private: every file link is a short-lived signed URL.
+  for (const f of files) {
+    f.url = null;
+    try {
+      const { data, error } = await supabase.storage.from(f.bucket).createSignedUrl(f.filePath, FILE_URL_TTL_SECONDS);
+      if (error) throw error;
+      f.url = data?.signedUrl || null;
+    } catch (err) {
+      console.error('Signed URL error:', err.message);
     }
   }
 
@@ -318,7 +321,7 @@ async function updateTask(req, res) {
       await sendTaskEmail(
         assignee.email,
         `You've been assigned to "${task.title}"`,
-        taskEmailHtml(assignee.fullName, `You have been assigned to <strong>${task.title}</strong> in <strong>${req.project.name}</strong>.`, taskPath)
+        taskEmailHtml(assignee.fullName, `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, taskPath)
       );
     }
   }
@@ -386,7 +389,7 @@ async function updateStatus(req, res) {
       await sendTaskEmail(
         assigneeEmail,
         `You've been assigned to "${task.title}"`,
-        taskEmailHtml(assigneeName, `You have been assigned to <strong>${task.title}</strong> in <strong>${req.project.name}</strong>.`, taskPath)
+        taskEmailHtml(assigneeName, `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, taskPath)
       );
     }
   }
@@ -398,18 +401,18 @@ async function updateStatus(req, res) {
       sendTaskEmail(
         m.user.email,
         `"${task.title}" is ready for review`,
-        taskEmailHtml(m.user.fullName, `<strong>${task.title}</strong> in <strong>${req.project.name}</strong> has been submitted for review.`, taskPath)
+        taskEmailHtml(m.user.fullName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> has been submitted for review.`, taskPath)
       )
     ));
   }
   if (finalStatus === 'returned_for_refinement' && assigneeId && assigneeId.toString() !== req.user._id.toString()) {
     await notify(assigneeId, 'task_returned', `"${task.title}" was returned for refinement.`, opts);
     if (assigneeEmail) {
-      const qaNote = note ? ` The reviewer noted: <em>${note}</em>` : '';
+      const qaNote = note ? ` The reviewer noted: <em>${esc(note)}</em>` : '';
       await sendTaskEmail(
         assigneeEmail,
         `"${task.title}" was returned for refinement`,
-        taskEmailHtml(assigneeName, `<strong>${task.title}</strong> in <strong>${req.project.name}</strong> has been returned for refinement.${qaNote}`, taskPath)
+        taskEmailHtml(assigneeName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> has been returned for refinement.${qaNote}`, taskPath)
       );
     }
   }
@@ -421,7 +424,7 @@ async function updateStatus(req, res) {
       sendTaskEmail(
         m.user.email,
         `"${task.title}" needs your sign-off`,
-        taskEmailHtml(m.user.fullName, `<strong>${task.title}</strong> in <strong>${req.project.name}</strong> was approved by QA and needs your final sign-off.`, taskPath)
+        taskEmailHtml(m.user.fullName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> was approved by QA and needs your final sign-off.`, taskPath)
       )
     ));
   }
@@ -432,7 +435,7 @@ async function updateStatus(req, res) {
         await sendTaskEmail(
           assigneeEmail,
           `"${task.title}" has been completed`,
-          taskEmailHtml(assigneeName, `<strong>${task.title}</strong> in <strong>${req.project.name}</strong> has been completed.`, taskPath)
+          taskEmailHtml(assigneeName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> has been completed.`, taskPath)
         );
       }
     }

@@ -1,3 +1,4 @@
+const { escapeHtml: esc } = require('../utils/escapeHtml');
 const AppSetting = require('../models/AppSetting');
 const Task = require('../models/Task');
 const User = require('../models/User');
@@ -107,7 +108,7 @@ async function dispatchWeeklyReport({ settings, totalTasks, recipients, complete
 
   const projectRowsHtml = projectRows.map(r => `
     <tr>
-      <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">${r.name}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;">${esc(r.name)}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:center;">${r.total}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:center;">${r.inProgress}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:center;color:#1d4ed8;">${r.review}</td>
@@ -117,13 +118,13 @@ async function dispatchWeeklyReport({ settings, totalTasks, recipients, complete
   `).join('');
 
   const noteHtml = settings.weeklyReportNote
-    ? `<p style="background:#eff6ff;border-left:3px solid #1e40af;padding:10px 14px;border-radius:4px;color:#1e40af;font-size:14px;margin-bottom:20px;">${settings.weeklyReportNote}</p>`
+    ? `<p style="background:#eff6ff;border-left:3px solid #1e40af;padding:10px 14px;border-radius:4px;color:#1e40af;font-size:14px;margin-bottom:20px;">${esc(settings.weeklyReportNote)}</p>`
     : '';
 
   const html = `
     <div style="font-family:sans-serif;max-width:640px;margin:0 auto;color:#0f172a;">
       <div style="background:#1e40af;padding:24px 32px;border-radius:8px 8px 0 0;">
-        <h1 style="color:#fff;margin:0;font-size:22px;">${settings.appName} — Weekly Report</h1>
+        <h1 style="color:#fff;margin:0;font-size:22px;">${esc(settings.appName)} — Weekly Report</h1>
         <p style="color:#bfdbfe;margin:6px 0 0;font-size:14px;">${reportDate}</p>
       </div>
       <div style="background:#fff;border:1px solid #e2e8f0;border-top:none;padding:28px 32px;border-radius:0 0 8px 8px;">
@@ -169,7 +170,7 @@ async function dispatchWeeklyReport({ settings, totalTasks, recipients, complete
         </table>
         ` : ''}
       </div>
-      <p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:16px;">Sent from ${settings.appName} · Do not reply</p>
+      <p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:16px;">Sent from ${esc(settings.appName)} · Do not reply</p>
     </div>
   `;
 

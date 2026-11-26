@@ -7,7 +7,7 @@ const request = require('supertest');
 
 function app(user = null) {
   const instance = express(); instance.set('view engine', 'ejs'); instance.set('views', path.join(__dirname, '..', 'views')); instance.use(layouts); instance.set('layout', 'layouts/main');
-  instance.use((req, res, next) => { res.locals.user = user; res.locals.flash = {}; res.locals.currentPath = req.path; res.locals.unreadCount = 0; next(); }); instance.use('/qr', require('../routes/qrRoutes')); return instance;
+  instance.use((req, res, next) => { res.locals.user = user; res.locals.flash = {}; res.locals.currentPath = req.path; res.locals.unreadCount = 0; res.locals.csrfToken = 'test-token'; next(); }); instance.use('/qr', require('../routes/qrRoutes')); return instance;
 }
 
 test('GET /qr is public and includes local feature assets', async () => {

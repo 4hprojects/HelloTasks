@@ -2,6 +2,7 @@ const path = require('path');
 const FileRecord = require('../models/FileRecord');
 const supabase = require('../config/supabase');
 const { uploadFile: uploadToSupabase } = require('../services/uploadService');
+const { MANAGER_ROLES, isSystemAdmin } = require('../utils/roles');
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_DOC_SIZE = 10 * 1024 * 1024;
@@ -58,7 +59,12 @@ async function handleUpload(req, res) {
     req.session.flash = { success: `"${req.file.originalname}" uploaded.` };
   } catch (err) {
     console.error('Upload error:', err.message);
-    req.session.flash = { error: 'Upload failed. Check your Supabase storage configuration.' };
+    const badImage = /pixel limit|unsupported image format|corrupt|Input buffer/i.test(err.message);
+    req.session.flash = {
+      error: badImage
+        ? 'Image could not be processed. It may be corrupt or larger than 40 megapixels.'
+        : 'Upload failed. Check your Supabase storage configuration.'
+    };
   }
 
   res.redirect(`/projects/${projectId}/tasks/${task._id}#files`);
@@ -66,7 +72,7 @@ async function handleUpload(req, res) {
 
 async function deleteFile(req, res) {
   const { projectId, taskId, fileId } = req.params;
-  const record = await FileRecord.findById(fileId);
+  const record = await FileRecord.findOne({ _id: fileId, task: req.task._id });
 
   if (!record) {
     req.session.flash = { error: 'File not found.' };
@@ -74,7 +80,7 @@ async function deleteFile(req, res) {
   }
 
   const isUploader = record.uploadedBy.toString() === req.user._id.toString();
-  const isAdmin = ['super_admin', 'project_lead'].includes(req.projectRole);
+  const isAdmin = MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user);
 
   if (!isUploader && !isAdmin) {
     req.session.flash = { error: 'You cannot delete this file.' };
@@ -87,7 +93,7 @@ async function deleteFile(req, res) {
     console.error('Storage delete error:', err.message);
   }
 
-  await FileRecord.findByIdAndDelete(fileId);
+  await FileRecord.deleteOne({ _id: record._id });
   req.session.flash = { success: 'File deleted.' };
   res.redirect(`/projects/${projectId}/tasks/${taskId}#files`);
 }

@@ -11,27 +11,27 @@
 
 <form method="GET" action="/projects/<%= project._id %>/tasks" class="filter-bar">
   <input type="text" name="search" class="form-input filter-search" placeholder="Search tasks…" value="<%= filters.search %>" />
-  <select name="status" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="status" class="form-select filter-select" data-autosubmit>
     <option value="">All statuses</option>
     <% Object.entries(statusLabels).filter(([k]) => k !== 'archived').forEach(([k, v]) => { %>
       <option value="<%= k %>" <%= filters.status === k ? 'selected' : '' %>><%= v %></option>
     <% }) %>
   </select>
-  <select name="priority" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="priority" class="form-select filter-select" data-autosubmit>
     <option value="">All priorities</option>
     <option value="critical" <%= filters.priority === 'critical' ? 'selected' : '' %>>Critical</option>
     <option value="high"     <%= filters.priority === 'high'     ? 'selected' : '' %>>High</option>
     <option value="medium"   <%= filters.priority === 'medium'   ? 'selected' : '' %>>Medium</option>
     <option value="low"      <%= filters.priority === 'low'      ? 'selected' : '' %>>Low</option>
   </select>
-  <select name="assigneeId" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="assigneeId" class="form-select filter-select" data-autosubmit>
     <option value="">All assignees</option>
     <option value="unassigned" <%= filters.assigneeId === 'unassigned' ? 'selected' : '' %>>Unassigned</option>
     <% assignableUsers.forEach(u => { %>
       <option value="<%= u._id %>" <%= filters.assigneeId === u._id.toString() ? 'selected' : '' %>><%= u.fullName %></option>
     <% }) %>
   </select>
-  <select name="sort" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="sort" class="form-select filter-select" data-autosubmit>
     <option value="newest"   <%= filters.sort === 'newest' || !filters.sort ? 'selected' : '' %>>Newest first</option>
     <option value="due_asc"  <%= filters.sort === 'due_asc'  ? 'selected' : '' %>>Due date</option>
     <option value="priority" <%= filters.sort === 'priority' ? 'selected' : '' %>>Priority</option>
@@ -147,7 +147,7 @@
     </div>
   </form>
 
-  <script>
+  <script nonce="<%= cspNonce %>">
   (function () {
     const selectAll = document.getElementById('bulk-select-all');
     const bulkBar   = document.getElementById('bulk-bar');

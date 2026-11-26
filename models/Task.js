@@ -1,3 +1,4 @@
+const { isSystemAdmin } = require('../utils/roles');
 const mongoose = require('mongoose');
 
 const STATUSES = ['draft', 'assigned', 'in_progress', 'ready_for_review', 'returned_for_refinement', 'approved', 'completed', 'blocked', 'archived'];
@@ -46,7 +47,7 @@ taskSchema.index({ createdAt: -1 });
 
 taskSchema.methods.isVisibleTo = function (user) {
   if (!this.isConfidential) return true;
-  if (user.globalRole === 'super_admin') return true;
+  if (isSystemAdmin(user)) return true;
   const uid = user._id.toString();
   if (this.assignee && this.assignee.toString() === uid) return true;
   if (this.createdBy && this.createdBy.toString() === uid) return true;

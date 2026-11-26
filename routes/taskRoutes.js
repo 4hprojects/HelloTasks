@@ -1,7 +1,8 @@
 const express = require('express');
+const ah = require('../utils/asyncHandler');
 const router = express.Router({ mergeParams: true });
 const { isAuthenticated } = require('../middleware/authMiddleware');
-const { requireProjectMember, loadTask } = require('../middleware/projectMiddleware');
+const { requireProjectMember, loadTask, requireTaskVisible, requireNotViewer } = require('../middleware/projectMiddleware');
 const {
   getNewTask, createTask, getTask, getEditTask, updateTask,
   updateStatus, duplicateTask, archiveTask, deleteTask, toggleChecklistItem, listTasks, bulkUpdateTasks
@@ -12,25 +13,25 @@ const { upload } = require('../services/uploadService');
 
 router.use(isAuthenticated, requireProjectMember);
 
-router.get('/', listTasks);
-router.post('/bulk', bulkUpdateTasks);
-router.get('/new', getNewTask);
-router.post('/', createTask);
-router.get('/:taskId', loadTask, getTask);
-router.get('/:taskId/edit', loadTask, getEditTask);
-router.post('/:taskId/edit', loadTask, updateTask);
-router.post('/:taskId/status', loadTask, updateStatus);
-router.post('/:taskId/duplicate', loadTask, duplicateTask);
-router.post('/:taskId/archive', loadTask, archiveTask);
-router.post('/:taskId/delete', loadTask, deleteTask);
-router.post('/:taskId/checklist/:index/toggle', loadTask, toggleChecklistItem);
+router.get('/', ah(listTasks));
+router.post('/bulk', ah(bulkUpdateTasks));
+router.get('/new', requireNotViewer, ah(getNewTask));
+router.post('/', requireNotViewer, ah(createTask));
+router.get('/:taskId', loadTask, ah(getTask));
+router.get('/:taskId/edit', loadTask, requireTaskVisible, ah(getEditTask));
+router.post('/:taskId/edit', loadTask, requireTaskVisible, ah(updateTask));
+router.post('/:taskId/status', loadTask, requireTaskVisible, ah(updateStatus));
+router.post('/:taskId/duplicate', loadTask, requireTaskVisible, requireNotViewer, ah(duplicateTask));
+router.post('/:taskId/archive', loadTask, requireTaskVisible, ah(archiveTask));
+router.post('/:taskId/delete', loadTask, requireTaskVisible, ah(deleteTask));
+router.post('/:taskId/checklist/:index/toggle', loadTask, requireTaskVisible, ah(toggleChecklistItem));
 
 // Comments
-router.post('/:taskId/comments', loadTask, addComment);
-router.post('/:taskId/comments/:commentId/delete', loadTask, deleteComment);
+router.post('/:taskId/comments', loadTask, requireTaskVisible, requireNotViewer, ah(addComment));
+router.post('/:taskId/comments/:commentId/delete', loadTask, requireTaskVisible, ah(deleteComment));
 
 // File uploads
-router.post('/:taskId/files', loadTask, upload.single('file'), handleUpload);
-router.post('/:taskId/files/:fileId/delete', loadTask, deleteFile);
+router.post('/:taskId/files', loadTask, requireTaskVisible, requireNotViewer, upload.single('file'), ah(handleUpload));
+router.post('/:taskId/files/:fileId/delete', loadTask, requireTaskVisible, ah(deleteFile));
 
 module.exports = router;

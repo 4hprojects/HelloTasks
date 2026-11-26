@@ -1,4 +1,5 @@
 const express = require('express');
+const ah = require('../utils/asyncHandler');
 const router = express.Router();
 const { isAuthenticated, checkRole } = require('../middleware/authMiddleware');
 const { requireProjectMember } = require('../middleware/projectMiddleware');
@@ -13,17 +14,17 @@ const {
 // project_lead normalises to manager; owner is the new canonical top workspace role.
 const canCreate = checkRole('super_admin', 'project_lead', 'owner', 'manager');
 
-router.get('/', isAuthenticated, listProjects);
-router.get('/new', isAuthenticated, canCreate, getNewProject);
-router.post('/new', isAuthenticated, canCreate, createProject);
-router.get('/:id', isAuthenticated, getProject);
-router.get('/:id/edit', isAuthenticated, getEditProject);
-router.post('/:id/edit', isAuthenticated, updateProject);
-router.post('/:id/archive', isAuthenticated, archiveProject);
-router.post('/:id/delete', isAuthenticated, deleteProject);
-router.post('/:id/members', isAuthenticated, addMember);
-router.post('/:id/members/invite', isAuthenticated, inviteMember);
-router.post('/:id/members/remove', isAuthenticated, removeMember);
-router.get('/:id/kanban', isAuthenticated, requireProjectMember, getKanban);
+router.get('/', isAuthenticated, ah(listProjects));
+router.get('/new', isAuthenticated, canCreate, ah(getNewProject));
+router.post('/new', isAuthenticated, canCreate, ah(createProject));
+router.get('/:id', isAuthenticated, ah(getProject));
+router.get('/:id/edit', isAuthenticated, ah(getEditProject));
+router.post('/:id/edit', isAuthenticated, ah(updateProject));
+router.post('/:id/archive', isAuthenticated, ah(archiveProject));
+router.post('/:id/delete', isAuthenticated, ah(deleteProject));
+router.post('/:id/members', isAuthenticated, ah(addMember));
+router.post('/:id/members/invite', isAuthenticated, ah(inviteMember));
+router.post('/:id/members/remove', isAuthenticated, ah(removeMember));
+router.get('/:id/kanban', isAuthenticated, requireProjectMember, ah(getKanban));
 
 module.exports = router;

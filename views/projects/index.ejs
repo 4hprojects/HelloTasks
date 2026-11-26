@@ -10,7 +10,7 @@
 
 <form method="GET" action="/projects" class="filter-bar">
   <input type="text" name="search" class="form-input filter-search" placeholder="Search projects…" value="<%= filters.search %>" />
-  <select name="status" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="status" class="form-select filter-select" data-autosubmit>
     <option value="">All statuses</option>
     <option value="active"    <%= filters.status === 'active'    ? 'selected' : '' %>>Active</option>
     <option value="on_hold"   <%= filters.status === 'on_hold'   ? 'selected' : '' %>>On Hold</option>

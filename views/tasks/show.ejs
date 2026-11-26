@@ -192,7 +192,7 @@
                     <% } %>
                   </div>
                   <div class="file-meta">
-                    <a href="<%= f.publicUrl %>" target="_blank" rel="noopener noreferrer" class="file-name"><%= f.originalName %></a>
+                    <% if (f.url) { %><a href="<%= f.url %>" target="_blank" rel="noopener noreferrer" class="file-name"><%= f.originalName %></a><% } else { %><span class="file-name" title="Link unavailable — try reloading"><%= f.originalName %></span><% } %>
                     <span class="file-details"><%= formatSize(f.size) %> · Uploaded by <%= f.uploadedBy.fullName %> · <%= new Date(f.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) %></span>
                   </div>
                   <% const canDeleteFile = f.uploadedBy._id.toString() === user._id.toString() || ['super_admin','system_admin','project_lead','manager','owner'].includes(projectRole); %>
@@ -210,7 +210,7 @@
           </div>
         <% } %>
         <div class="panel-section">
-          <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/files" enctype="multipart/form-data" class="upload-form">
+          <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/files?_csrf=<%= encodeURIComponent(csrfToken) %>" enctype="multipart/form-data" class="upload-form">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <input type="file" name="file" id="fileInput" class="file-input" accept="image/jpeg,image/png,image/webp,application/pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.md" required />
             <label for="fileInput" class="file-input-label">Choose file</label>
@@ -247,10 +247,11 @@
                   <% } %>
                 </div>
                 <%
-                  let _body = c.content.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                  let _body = escapeHtml(c.content);
                   project.members.forEach(function(m) {
-                    const _esc = m.user.fullName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-                    _body = _body.replace(new RegExp('@'+_esc,'gi'),'<span class="mention">@'+m.user.fullName+'</span>');
+                    const _name = escapeHtml(m.user.fullName);
+                    const _re = _name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+                    _body = _body.replace(new RegExp('@'+_re,'gi'), function() { return '<span class="mention">@'+_name+'</span>'; });
                   });
                 %>
                 <p class="comment-body"><%- _body %></p>
@@ -273,13 +274,13 @@
             </div>
           </form>
         </div>
-        <script>
+        <script nonce="<%= cspNonce %>">
         (function() {
           var textarea = document.getElementById('commentContent');
           var dropdown = document.getElementById('mentionDropdown');
           if (!textarea || !dropdown) return;
 
-          var USERS = <%- JSON.stringify(project.members
+          var USERS = <%- jsonForScript(project.members
             .filter(function(m){ return m.user._id.toString() !== user._id.toString(); })
             .map(function(m){ return { name: m.user.fullName }; })
           ) %>;
@@ -297,9 +298,15 @@
           }
 
           function renderDropdown(matches) {
-            dropdown.innerHTML = matches.slice(0, 6).map(function(u) {
-              return '<div class="mention-option" tabindex="-1" data-name="' + u.name.replace(/"/g,'&quot;') + '">' + u.name + '</div>';
-            }).join('');
+            dropdown.textContent = '';
+            matches.slice(0, 6).forEach(function(u) {
+              var opt = document.createElement('div');
+              opt.className = 'mention-option';
+              opt.tabIndex = -1;
+              opt.dataset.name = u.name;
+              opt.textContent = u.name;
+              dropdown.appendChild(opt);
+            });
             dropdown.style.display = 'block';
             dropdown.querySelectorAll('.mention-option').forEach(function(el) {
               el.addEventListener('mousedown', function(e) {

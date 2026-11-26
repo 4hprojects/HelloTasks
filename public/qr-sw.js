@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hellotasks-qr-v2';
+const CACHE_NAME = 'hellotasks-qr-v3';
 const STATIC_ASSETS = [
   '/css/base.css', '/css/theme.css', '/css/layout.css', '/css/forms.css', '/css/buttons.css',
   '/css/components.css', '/css/tasks.css', '/css/responsive.css', '/js/main.js',

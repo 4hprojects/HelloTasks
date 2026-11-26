@@ -10,7 +10,8 @@ const fileRecordSchema = new mongoose.Schema({
   mimeType: { type: String, required: true },
   size: { type: Number, required: true },
   bucket: { type: String, required: true },
-  publicUrl: { type: String, required: true },
+  // Legacy: permanent public URL from before the bucket became private. Not used for links.
+  publicUrl: { type: String },
   isWebP: { type: Boolean, default: false },
   isConfidential: { type: Boolean, default: false }
 }, { timestamps: true });

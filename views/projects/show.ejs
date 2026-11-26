@@ -124,8 +124,8 @@
         <h4 class="panel-section-title">Add Collaborator</h4>
 
         <div class="tab-toggle" id="memberTabToggle" role="tablist" aria-label="Add collaborator options">
-          <button type="button" class="tab-toggle-btn tab-toggle-btn--active" id="tab-btn-existing" role="tab" aria-selected="true" aria-controls="tab-existing" tabindex="0" onclick="switchMemberTab('existing')">Existing User</button>
-          <button type="button" class="tab-toggle-btn" id="tab-btn-invite" role="tab" aria-selected="false" aria-controls="tab-invite" tabindex="-1" onclick="switchMemberTab('invite')">Invite by Email</button>
+          <button type="button" class="tab-toggle-btn tab-toggle-btn--active" id="tab-btn-existing" role="tab" aria-selected="true" aria-controls="tab-existing" tabindex="0" data-action="switchMemberTab" data-action-arg="existing">Existing User</button>
+          <button type="button" class="tab-toggle-btn" id="tab-btn-invite" role="tab" aria-selected="false" aria-controls="tab-invite" tabindex="-1" data-action="switchMemberTab" data-action-arg="invite">Invite by Email</button>
         </div>
 
         <div id="tab-existing" role="tabpanel" aria-labelledby="tab-btn-existing">
@@ -178,7 +178,7 @@
           </form>
         </div>
 
-        <script>
+        <script nonce="<%= cspNonce %>">
           function switchMemberTab(tab) {
             document.getElementById('tab-existing').style.display = tab === 'existing' ? '' : 'none';
             document.getElementById('tab-invite').style.display   = tab === 'invite'   ? '' : 'none';

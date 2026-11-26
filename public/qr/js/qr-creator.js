@@ -121,17 +121,24 @@
     state.logo = null; state.logoUrl = null; $('[name="logo"]').value = ''; $('#logo-preview-image').removeAttribute('src'); $('#logo-preview').hidden = true; $('#remove-logo').hidden = true; $('[name="errorCorrectionLevel"]').disabled = false;
     if (announceRemoval) { announce('Logo removed.'); schedule(); }
   }
+  // A pending debounced render (e.g. from removing the previous logo) would clear
+  // this error 400 ms later, so cancel it before showing a logo rejection.
+  function rejectLogo(message, url) {
+    if (url) URL.revokeObjectURL(url);
+    window.clearTimeout(timer); $('[name="logo"]').value = '';
+    showErrors([{ field: 'logo', message }], true);
+  }
   function validateLogo(file) {
     if (!file) return;
     const extensionOk = /\.(png|jpe?g|webp)$/i.test(file.name); const typeOk = ['image/png', 'image/jpeg', 'image/webp'].includes(file.type);
-    if (!extensionOk || !typeOk || file.size > 2 * 1024 * 1024) { $('[name="logo"]').value = ''; showErrors([{ field: 'logo', message: 'Choose a PNG, JPEG, or WebP image smaller than 2 MB.' }], true); return; }
+    if (!extensionOk || !typeOk || file.size > 2 * 1024 * 1024) { rejectLogo('Choose a PNG, JPEG, or WebP image smaller than 2 MB.'); return; }
     const url = URL.createObjectURL(file); const image = new Image();
     image.onload = () => {
-      if (image.width > 2000 || image.height > 2000) { URL.revokeObjectURL(url); $('[name="logo"]').value = ''; showErrors([{ field: 'logo', message: 'Logo dimensions must not exceed 2,000 × 2,000 pixels.' }], true); return; }
+      if (image.width > 2000 || image.height > 2000) { rejectLogo('Logo dimensions must not exceed 2,000 × 2,000 pixels.', url); return; }
       removeLogo(false); state.logo = file; state.logoUrl = url; $('#logo-preview-image').src = url; $('#logo-preview').hidden = false; $('#remove-logo').hidden = false;
       $('[name="errorCorrectionLevel"]').value = 'H'; $('[name="errorCorrectionLevel"]').disabled = true; announce('Logo added. High error correction is enabled.'); schedule();
     };
-    image.onerror = () => { URL.revokeObjectURL(url); $('[name="logo"]').value = ''; showErrors([{ field: 'logo', message: 'The selected image could not be read.' }], true); };
+    image.onerror = () => rejectLogo('The selected image could not be read.', url);
     image.src = url;
   }
   function filename(extension) { const data = activeData(); return builder.buildFilename(data.label || data.titleLabel || data.title || data.ssid || '', extension); }

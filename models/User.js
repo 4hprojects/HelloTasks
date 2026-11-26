@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const ownRecordsOnly = require('./plugins/ownRecordsOnly');
 const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
@@ -53,5 +54,8 @@ userSchema.index({ globalRole: 1 });
 userSchema.methods.comparePassword = function (plain) {
   return bcrypt.compare(plain, this.passwordHash);
 };
+
+// Shared database: ignore documents written by HelloDeploy. HelloDeploy users have firstName/lastName, never fullName.
+userSchema.plugin(ownRecordsOnly, { marker: { fullName: { $exists: true } } });
 
 module.exports = mongoose.model('User', userSchema);

@@ -1,3 +1,4 @@
+const { createToken, hashToken } = require('../utils/tokens');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
@@ -6,6 +7,14 @@ const { sendEmail } = require('../services/emailService');
 const { passwordResetEmail } = require('../services/emailTemplates');
 const { verifyTurnstile } = require('../utils/turnstile');
 const { REMEMBER_ME_MS, PASSWORD_RESET_EXPIRY_MS } = require('../utils/constants');
+
+function regenerateSession(req) {
+  return new Promise((resolve, reject) => req.session.regenerate(err => (err ? reject(err) : resolve())));
+}
+
+function saveSession(req) {
+  return new Promise((resolve, reject) => req.session.save(err => (err ? reject(err) : resolve())));
+}
 
 async function getRegister(req, res) {
   res.render('auth/register', { title: 'Create Account' });
@@ -39,7 +48,16 @@ async function postRegister(req, res) {
       return res.redirect('/register');
     }
     const passwordHash = await bcrypt.hash(password, 12);
-    await User.create({ fullName, email, passwordHash });
+    try {
+      await User.create({ fullName, email, passwordHash });
+    } catch (err) {
+      // Duplicate email, possibly held by a record HelloTasks does not read (shared database).
+      if (err && err.code === 11000) {
+        req.session.flash = { error: 'An account with that email already exists.' };
+        return res.redirect('/register');
+      }
+      throw err;
+    }
     req.session.flash = { success: 'Account created. An admin will activate it shortly.' };
     res.redirect('/login');
   } catch (err) {
@@ -93,12 +111,16 @@ async function postLogin(req, res) {
     user.lastLoginAt = new Date();
     await user.save();
 
+    // New session ID on login prevents session fixation; it also drops the
+    // pre-login CSRF token so a fresh one is issued.
+    await regenerateSession(req);
     req.session.userId = user._id.toString();
     if (req.body.rememberMe === 'on') {
       req.session.cookie.maxAge = REMEMBER_ME_MS;
     } else {
       req.session.cookie.expires = false;
     }
+    await saveSession(req);
     res.redirect('/dashboard');
   } catch (err) {
     console.error(err);
@@ -134,8 +156,8 @@ async function postForgotPassword(req, res) {
       return res.redirect('/forgot-password');
     }
 
-    const token = crypto.randomBytes(32).toString('hex');
-    user.passwordResetToken = token;
+    const { token, hash } = createToken();
+    user.passwordResetToken = hash;
     user.passwordResetExpires = new Date(Date.now() + PASSWORD_RESET_EXPIRY_MS);
     await user.save();
 
@@ -158,7 +180,7 @@ async function postForgotPassword(req, res) {
 async function getResetPassword(req, res) {
   const { token } = req.params;
   const user = await User.findOne({
-    passwordResetToken: token,
+    passwordResetToken: hashToken(token),
     passwordResetExpires: { $gt: new Date() }
   });
   if (!user) {
@@ -182,7 +204,7 @@ async function postResetPassword(req, res) {
     }
 
     const user = await User.findOne({
-      passwordResetToken: token,
+      passwordResetToken: hashToken(token),
       passwordResetExpires: { $gt: new Date() }
     });
     if (!user) {
@@ -208,7 +230,7 @@ async function postResetPassword(req, res) {
 async function getAcceptInvite(req, res) {
   const { token } = req.params;
   const user = await User.findOne({
-    inviteToken: token,
+    inviteToken: hashToken(token),
     inviteExpires: { $gt: new Date() }
   });
   if (!user) {
@@ -232,7 +254,7 @@ async function postAcceptInvite(req, res) {
     }
 
     const user = await User.findOne({
-      inviteToken: token,
+      inviteToken: hashToken(token),
       inviteExpires: { $gt: new Date() }
     });
     if (!user) {

@@ -8,7 +8,7 @@
 
 <form class="filter-bar" method="GET" action="/users">
   <input type="text" name="search" class="form-input filter-search" placeholder="Search name or email…" value="<%= filters.search || '' %>" />
-  <select name="role" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="role" class="form-select filter-select" data-autosubmit>
     <option value="">All Roles</option>
     <optgroup label="Current">
       <option value="system_admin"    <%= filters.role === 'system_admin'    ? 'selected' : '' %>>System Admin</option>
@@ -24,7 +24,7 @@
       <option value="developer"    <%= filters.role === 'developer'    ? 'selected' : '' %>>developer</option>
     </optgroup>
   </select>
-  <select name="status" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="status" class="form-select filter-select" data-autosubmit>
     <option value="">All Statuses</option>
     <option value="pending"   <%= filters.status === 'pending'   ? 'selected' : '' %>>Pending</option>
     <option value="active"    <%= filters.status === 'active'    ? 'selected' : '' %>>Active</option>

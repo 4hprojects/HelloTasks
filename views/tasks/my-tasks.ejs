@@ -13,25 +13,25 @@
 
 <!-- Filter bar -->
 <form method="GET" action="/tasks/my-tasks" class="filter-bar">
-  <select name="status" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="status" class="form-select filter-select" data-autosubmit>
     <option value="">All statuses</option>
     <% Object.entries(statusLabels).filter(([k]) => !['archived','completed'].includes(k)).forEach(([k, v]) => { %>
       <option value="<%= k %>" <%= filters.status === k ? 'selected' : '' %>><%= v %></option>
     <% }) %>
     <option value="completed" <%= filters.status === 'completed' ? 'selected' : '' %>>Completed</option>
   </select>
-  <select name="project" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="project" class="form-select filter-select" data-autosubmit>
     <option value="">All projects</option>
     <% projects.forEach(p => { %>
       <option value="<%= p._id %>" <%= filters.project === p._id.toString() ? 'selected' : '' %>><%= p.name %></option>
     <% }) %>
   </select>
-  <select name="sort" class="form-select filter-select" onchange="this.form.submit()">
+  <select name="sort" class="form-select filter-select" data-autosubmit>
     <option value="dueDate"  <%= !filters.sort || filters.sort === 'dueDate'  ? 'selected' : '' %>>Due date</option>
     <option value="priority" <%= filters.sort === 'priority' ? 'selected' : '' %>>Priority</option>
   </select>
   <label class="filter-checkbox-label">
-    <input type="checkbox" name="showCompleted" value="1" <%= filters.showCompleted === '1' ? 'checked' : '' %> onchange="this.form.submit()" />
+    <input type="checkbox" name="showCompleted" value="1" <%= filters.showCompleted === '1' ? 'checked' : '' %> data-autosubmit />
     <span>Show completed</span>
   </label>
   <% if (hasFilters) { %>
@@ -54,10 +54,12 @@
   <p class="results-count"><%= total %> task<%= total !== 1 ? 's' : '' %></p>
 
   <%
+    // renderSection output is printed unescaped, so every dynamic value must go through esc().
+    const esc = escapeHtml;
     function renderSection(sectionTasks, label, sectionClass) {
       if (sectionTasks.length === 0) return '';
       let html = `<div class="my-tasks-section">
-        <h3 class="my-tasks-section-title ${sectionClass}">${label} <span class="my-tasks-section-count">${sectionTasks.length}</span></h3>
+        <h3 class="my-tasks-section-title ${esc(sectionClass)}">${esc(label)} <span class="my-tasks-section-count">${sectionTasks.length}</span></h3>
         <div class="panel">
           <div class="panel-body no-padding">
             <table class="data-table data-table--tasks">
@@ -85,18 +87,18 @@
 
         html += `<tr class="task-row">
           <td class="task-cell">
-            <a href="${taskUrl}" class="task-link">${task.title}</a>
+            <a href="${esc(taskUrl)}" class="task-link">${esc(task.title)}</a>
             ${task.isConfidential ? '<span class="badge badge--warning badge--xs">confidential</span>' : ''}
           </td>
-          <td class="text-secondary text-sm">${projectName}</td>
-          <td><span class="badge badge--${sb}">${sl}</span></td>
+          <td class="text-secondary text-sm">${esc(projectName)}</td>
+          <td><span class="badge badge--${esc(sb)}">${esc(sl)}</span></td>
           <td>
             <span class="priority-cell">
-              <span class="priority-dot priority-dot--${pri}"></span>
-              <span class="priority-text">${priLabel}</span>
+              <span class="priority-dot priority-dot--${esc(pri)}"></span>
+              <span class="priority-text">${esc(priLabel)}</span>
             </span>
           </td>
-          <td class="${isOverdue ? 'text-danger' : 'text-secondary'} text-sm">${dueFmt || '—'}</td>
+          <td class="${isOverdue ? 'text-danger' : 'text-secondary'} text-sm">${esc(dueFmt || '—')}</td>
         </tr>`;
       });
 

@@ -1,3 +1,4 @@
+const { escapeHtml: esc } = require('../utils/escapeHtml');
 const cron = require('node-cron');
 const { DUE_DATE_REMINDER_CRON } = require('../utils/constants');
 const Task = require('../models/Task');
@@ -6,7 +7,7 @@ const { sendEmail } = require('../services/emailService');
 function reminderEmailHtml(assigneeName, taskTitle, projectName, dueDate, taskPath) {
   const url = `${process.env.APP_URL || 'http://localhost:3000'}${taskPath}`;
   const formatted = new Date(dueDate).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-  return `<div style="font-family:Inter,system-ui,sans-serif;max-width:520px;margin:0 auto;color:#0F172A;"><p>Hi ${assigneeName},</p><p>This is a reminder that <strong>${taskTitle}</strong> in <strong>${projectName}</strong> is due <strong>tomorrow, ${formatted}</strong>.</p><p style="margin:1.5rem 0;"><a href="${url}" style="display:inline-block;padding:10px 24px;background:#1E40AF;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;">View Task</a></p><p style="color:#64748B;font-size:0.875rem;">— HelloTasks</p></div>`;
+  return `<div style="font-family:Inter,system-ui,sans-serif;max-width:520px;margin:0 auto;color:#0F172A;"><p>Hi ${esc(assigneeName)},</p><p>This is a reminder that <strong>${esc(taskTitle)}</strong> in <strong>${esc(projectName)}</strong> is due <strong>tomorrow, ${formatted}</strong>.</p><p style="margin:1.5rem 0;"><a href="${esc(url)}" style="display:inline-block;padding:10px 24px;background:#1E40AF;color:#fff;border-radius:6px;text-decoration:none;font-weight:600;">View Task</a></p><p style="color:#64748B;font-size:0.875rem;">— HelloTasks</p></div>`;
 }
 
 function startDueDateReminder() {

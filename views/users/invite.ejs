@@ -28,7 +28,7 @@
     <p class="form-hint" style="margin-bottom:0.75rem;">Share this link directly if email delivery is delayed. Expires in 72 hours.</p>
     <div style="display:flex;gap:0.5rem;align-items:center;">
       <input type="text" class="form-input" value="<%= flash.inviteUrl %>" readonly id="inviteLinkInput" style="font-size:0.8125rem;" />
-      <button type="button" class="btn btn--outline btn--sm" style="white-space:nowrap;" onclick="copyInviteLink(this)">Copy Link</button>
+      <button type="button" class="btn btn--outline btn--sm" style="white-space:nowrap;" data-action="copyInviteLink">Copy Link</button>
     </div>
   </div>
 </div>
@@ -105,7 +105,7 @@
 </form>
 
 <% if (flash && flash.inviteUrl) { %>
-<script>
+<script nonce="<%= cspNonce %>">
 function copyInviteLink(btn) {
   navigator.clipboard.writeText(document.getElementById('inviteLinkInput').value).then(() => {
     btn.textContent = 'Copied!';

@@ -1,4 +1,5 @@
 const express = require('express');
+const ah = require('../utils/asyncHandler');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const AppSetting = require('../models/AppSetting');
@@ -18,22 +19,24 @@ const authLimiter = rateLimit({
   legacyHeaders: false
 });
 
-async function conditionalAuthLimit(req, res, next) {
+const conditionalAuthLimit = ah(async function conditionalAuthLimit(req, res, next) {
   const settings = await AppSetting.findById('app').lean();
   if (!settings || !settings.authRateLimitEnabled) return next();
   return authLimiter(req, res, next);
-}
+});
 
-router.get('/register', getRegister);
-router.post('/register', conditionalAuthLimit, postRegister);
-router.get('/login', getLogin);
-router.post('/login', conditionalAuthLimit, postLogin);
-router.get('/logout', logout);
-router.get('/forgot-password', getForgotPassword);
-router.post('/forgot-password', conditionalAuthLimit, postForgotPassword);
-router.get('/reset-password/:token', getResetPassword);
-router.post('/reset-password/:token', conditionalAuthLimit, postResetPassword);
-router.get('/accept-invite/:token', getAcceptInvite);
-router.post('/accept-invite/:token', conditionalAuthLimit, postAcceptInvite);
+router.get('/register', ah(getRegister));
+router.post('/register', conditionalAuthLimit, ah(postRegister));
+router.get('/login', ah(getLogin));
+router.post('/login', conditionalAuthLimit, ah(postLogin));
+router.post('/logout', ah(logout));
+// Old bookmarked links: logging out requires a POST with a CSRF token.
+router.get('/logout', (req, res) => res.redirect(req.user ? '/dashboard' : '/login'));
+router.get('/forgot-password', ah(getForgotPassword));
+router.post('/forgot-password', conditionalAuthLimit, ah(postForgotPassword));
+router.get('/reset-password/:token', ah(getResetPassword));
+router.post('/reset-password/:token', conditionalAuthLimit, ah(postResetPassword));
+router.get('/accept-invite/:token', ah(getAcceptInvite));
+router.post('/accept-invite/:token', conditionalAuthLimit, ah(postAcceptInvite));
 
 module.exports = router;

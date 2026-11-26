@@ -1,6 +1,6 @@
 const Project = require('../models/Project');
 const Task = require('../models/Task');
-const { isSystemAdmin } = require('../utils/roles');
+const { isSystemAdmin, normalizeRole, ELEVATED_ROLES } = require('../utils/roles');
 
 async function requireProjectMember(req, res, next) {
   try {
@@ -42,4 +42,25 @@ async function loadTask(req, res, next) {
   }
 }
 
-module.exports = { requireProjectMember, loadTask };
+/**
+ * Block access to confidential task content for members who cannot see it.
+ * Use after loadTask on every route that reads or writes task content.
+ */
+function canSeeTask(req) {
+  return req.task.isVisibleTo(req.user) || ELEVATED_ROLES.includes(req.projectRole);
+}
+
+function requireTaskVisible(req, res, next) {
+  if (canSeeTask(req)) return next();
+  return res.status(403).render('tasks/locked', { title: 'Confidential Task', project: req.project });
+}
+
+/** Viewers have read-only access to a project. */
+function requireNotViewer(req, res, next) {
+  if (normalizeRole(req.projectRole) !== 'viewer') return next();
+  req.session.flash = { error: 'Viewers cannot make changes in this project.' };
+  const back = req.task ? `/projects/${req.project._id}/tasks/${req.task._id}` : `/projects/${req.project._id}`;
+  return res.redirect(back);
+}
+
+module.exports = { requireProjectMember, loadTask, canSeeTask, requireTaskVisible, requireNotViewer };

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const ownRecordsOnly = require('./plugins/ownRecordsOnly');
 
 const memberSchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -36,5 +37,8 @@ projectSchema.methods.getMemberRole = function (userId) {
 projectSchema.methods.hasMember = function (userId) {
   return this.members.some(m => m.user.toString() === userId.toString());
 };
+
+// Shared database: ignore documents written by HelloDeploy. HelloDeploy projects have ownerId, never createdBy.
+projectSchema.plugin(ownRecordsOnly, { marker: { createdBy: { $exists: true } } });
 
 module.exports = mongoose.model('Project', projectSchema);

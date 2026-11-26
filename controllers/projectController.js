@@ -1,3 +1,4 @@
+const { createToken } = require('../utils/tokens');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const Project = require('../models/Project');
@@ -331,12 +332,12 @@ async function inviteMember(req, res) {
   }
 
   // New or pending user — generate invite token
-  const token = crypto.randomBytes(32).toString('hex');
+  const { token, hash: tokenHash } = createToken();
   const expires = new Date(Date.now() + INVITE_EXPIRY_MS);
 
   if (targetUser) {
     targetUser.fullName = cleanName;
-    targetUser.inviteToken = token;
+    targetUser.inviteToken = tokenHash;
     targetUser.inviteExpires = expires;
     await targetUser.save();
   } else {
@@ -347,7 +348,7 @@ async function inviteMember(req, res) {
       passwordHash: placeholderHash,
       globalRole: 'viewer',
       accountStatus: 'pending',
-      inviteToken: token,
+      inviteToken: tokenHash,
       inviteExpires: expires
     });
   }

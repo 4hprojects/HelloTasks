@@ -107,7 +107,7 @@
 </div>
 
 <% if (canDrag) { %>
-<script>
+<script nonce="<%= cspNonce %>">
 (function () {
   const COL_STATUS = {
     draft: 'draft', assigned: 'assigned', in_progress: 'in_progress',

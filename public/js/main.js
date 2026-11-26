@@ -1,3 +1,27 @@
+// Delegated handlers replacing inline on* attributes (blocked by the CSP).
+// Page scripts define the named functions as globals; only these names may be called.
+const DATA_ACTIONS = ['addChecklistRow', 'removeChecklistRow', 'copyInviteLink', 'switchMemberTab'];
+
+document.addEventListener('click', (e) => {
+  const dismiss = e.target.closest('[data-dismiss-parent]');
+  if (dismiss && dismiss.parentElement) {
+    dismiss.parentElement.remove();
+    return;
+  }
+
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const name = el.dataset.action;
+  if (!DATA_ACTIONS.includes(name) || typeof window[name] !== 'function') return;
+  e.preventDefault();
+  window[name](el.dataset.actionArg !== undefined ? el.dataset.actionArg : el);
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-autosubmit]');
+  if (el && el.form) el.form.submit();
+});
+
 document.addEventListener('DOMContentLoaded', () => {
   // Sidebar toggle for mobile
   const toggle = document.getElementById('sidebarToggle');

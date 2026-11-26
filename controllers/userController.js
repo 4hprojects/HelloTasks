@@ -1,3 +1,4 @@
+const { createToken } = require('../utils/tokens');
 const crypto = require('crypto');
 const User = require('../models/User');
 const { notify } = require('../utils/notify');
@@ -135,14 +136,14 @@ async function postInviteUser(req, res) {
       return res.redirect('/users/invite');
     }
 
-    const token = crypto.randomBytes(32).toString('hex');
+    const { token, hash: tokenHash } = createToken();
     const expires = new Date(Date.now() + INVITE_EXPIRY_MS);
 
     if (user) {
       // Re-invite existing pending/suspended user
       user.fullName = fullName || user.fullName;
       user.globalRole = cleanRole;
-      user.inviteToken = token;
+      user.inviteToken = tokenHash;
       user.inviteExpires = expires;
       await user.save();
     } else {
@@ -154,7 +155,7 @@ async function postInviteUser(req, res) {
         passwordHash: placeholderHash,
         globalRole: cleanRole,
         accountStatus: 'pending',
-        inviteToken: token,
+        inviteToken: tokenHash,
         inviteExpires: expires
       });
     }

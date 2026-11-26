@@ -64,6 +64,9 @@
         <span class="user-role"><%= _roleLabels[user.globalRole] || user.globalRole.replace(/_/g, ' ') %></span>
       </div>
     </div>
-    <a href="/logout" class="logout-link">Sign out</a>
+    <form method="POST" action="/logout" class="logout-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit" class="logout-link">Sign out</button>
+    </form>
   </div>
 </nav>
