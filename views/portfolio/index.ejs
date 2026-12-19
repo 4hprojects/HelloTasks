@@ -1,0 +1,54 @@
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Portfolio</h1>
+    <p class="page-desc">Every project you can access, with work that needs attention. Updated <%= generatedAt.toLocaleString('en-US', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) %> (Manila).</p>
+  </div>
+</div>
+
+<% if (!rows.length) { %>
+  <div class="panel"><div class="panel-body"><p class="empty-state">You are not a member of any active project yet.</p></div></div>
+<% } else { %>
+<div class="panel">
+  <div class="panel-body no-padding table-scroll">
+    <table class="data-table portfolio-table">
+      <caption class="sr-only">Project portfolio</caption>
+      <thead>
+        <tr>
+          <th scope="col">Project</th>
+          <th scope="col" class="num">Open</th>
+          <th scope="col" class="num">Overdue</th>
+          <th scope="col" class="num">Blocked</th>
+          <th scope="col" class="num">In review</th>
+          <th scope="col" class="num">Oldest review</th>
+          <th scope="col" class="num">Owner actions</th>
+          <th scope="col">Next milestone</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% rows.forEach(r => { %>
+          <tr class="<%= r.attention ? 'row--attention' : '' %>">
+            <th scope="row">
+              <a href="/projects/<%= r._id %>" class="task-link"><%= r.name %></a>
+              <% if (r.key) { %><code class="ticket-chip"><%= r.key %></code><% } %>
+              <% if (r.attention) { %><span class="badge badge--warning badge--xs">needs attention</span><% } %>
+            </th>
+            <td class="num"><a href="/projects/<%= r._id %>/tasks"><%= r.open %></a></td>
+            <td class="num<%= r.overdue ? ' text-danger' : '' %>"><%= r.overdue %></td>
+            <td class="num<%= r.blocked ? ' text-danger' : '' %>"><a href="/projects/<%= r._id %>/tasks?status=blocked"><%= r.blocked %></a></td>
+            <td class="num"><a href="/projects/<%= r._id %>/tasks?status=ready_for_review"><%= r.review %></a></td>
+            <td class="num"><%= r.reviewAgeDays === null ? '—' : r.reviewAgeDays + ' d' %></td>
+            <td class="num"><%= r.ownerActions %></td>
+            <td>
+              <% if (r.nextMilestone) { %>
+                <%= r.nextMilestone.name %>
+                <span class="text-secondary text-sm"><%= r.nextMilestone.dueDate ? new Date(r.nextMilestone.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '' %></span>
+              <% } else { %><span class="text-muted">—</span><% } %>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="text-secondary text-sm mt-sm">Counts include only tasks you are allowed to see. "Needs attention" means at least one task is blocked, overdue or waiting on an owner action.</p>
+<% } %>

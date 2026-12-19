@@ -14,6 +14,8 @@ const { projectInviteEmail } = require('../services/emailTemplates');
 const { audit } = require('../utils/audit');
 const { canManage: roleCanManage, normalizeRole, isSystemAdmin, MANAGER_ROLES, ALL_PROJECT_ROLES } = require('../utils/roles');
 const { INVITE_EXPIRY_MS } = require('../utils/constants');
+const Milestone = require('../models/Milestone');
+const { KEY_PATTERN, suggestKey } = require('../services/ticketService');
 
 async function uniqueSlug(base, excludeId = null) {
   let slug = base;
@@ -27,15 +29,42 @@ async function uniqueSlug(base, excludeId = null) {
   }
 }
 
+// Project management needs a manager role in this project (or system admin).
+// A workspace role alone no longer grants access to projects the user is not in.
 function canManageProject(user, project) {
-  return roleCanManage(user, project);
+  if (isSystemAdmin(user)) return true;
+  const role = project.getMemberRole ? project.getMemberRole(user._id) : null;
+  return MANAGER_ROLES.includes(role);
+}
+
+function parseSources(text) {
+  return [...new Set(String(text || '').split(',').map(x => x.trim().toLowerCase()).filter(x => /^[a-z0-9-]{2,30}$/.test(x)))].slice(0, 10);
+}
+
+/** Validate the integration and key fields shared by create and edit. */
+async function projectExtras(body, project = null) {
+  const errors = [];
+  const out = {};
+  const repo = String(body.githubRepo || '').trim().toLowerCase();
+  if (repo && !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repo)) errors.push('GitHub repository must look like owner/name.');
+  out.githubRepo = repo;
+  out.intakeSources = parseSources(body.intakeSources);
+
+  const key = String(body.key || '').trim().toUpperCase();
+  const keyLocked = project && project.key && (project.taskCounter || 0) > 0;
+  if (key && !keyLocked && (!project || key !== project.key)) {
+    if (!KEY_PATTERN.test(key)) errors.push('Ticket prefix must be 2–10 letters or digits, starting with a letter.');
+    else if (await Project.exists({ key, ...(project ? { _id: { $ne: project._id } } : {}) })) errors.push(`Ticket prefix ${key} is already used by another project.`);
+    else out.key = key;
+  }
+  return { errors, out };
 }
 
 async function listProjects(req, res) {
   const { search, status } = req.query;
   const { isSystemAdmin } = require('../utils/roles');
   const filter = isSystemAdmin(req.user) ? {} : { 'members.user': req.user._id };
-  if (status) filter.status = status;
+  if (status) filter.status = String(status);
 
   let projects = await Project.find(filter)
     .populate('createdBy', 'fullName')
@@ -69,9 +98,11 @@ async function createProject(req, res) {
   const errors = [];
 
   if (!name || !name.trim()) errors.push('Project name is required.');
+  const extras = await projectExtras(req.body);
+  errors.push(...extras.errors);
 
   if (errors.length) {
-    return res.render('projects/new', { title: 'New Project', errors, body: req.body });
+    return res.status(422).render('projects/new', { title: 'New Project', errors, body: req.body });
   }
 
   try {
@@ -81,6 +112,9 @@ async function createProject(req, res) {
     const project = await Project.create({
       name: name.trim(),
       slug,
+      key: extras.out.key || await suggestKey(name),
+      githubRepo: extras.out.githubRepo,
+      intakeSources: extras.out.intakeSources,
       description: description ? description.trim() : '',
       status: status || 'active',
       createdBy: req.user._id,
@@ -105,7 +139,8 @@ async function getProject(req, res) {
   if (!project) return res.status(404).render('errors/404', { title: '404 Not Found' });
 
   const sysAdmin = isSystemAdmin(req.user);
-  const userMember = project.members.find(m => m.user._id.toString() === req.user._id.toString());
+  const userMember = project.members.find(m => m.user && m.user._id.toString() === req.user._id.toString());
+  project.members = project.members.filter(m => m.user);
 
   if (!sysAdmin && !userMember) {
     return res.status(403).render('errors/403', { title: '403 Forbidden' });
@@ -113,7 +148,7 @@ async function getProject(req, res) {
 
   const canManage = sysAdmin || (userMember && MANAGER_ROLES.includes(userMember.role));
 
-  const [allUsers, taskTotal, taskInProgress, taskCompleted, taskBlocked] = await Promise.all([
+  const [allUsers, taskTotal, taskInProgress, taskCompleted, taskBlocked, milestones, milestoneCounts] = await Promise.all([
     canManage
       ? User.find({ _id: { $nin: project.members.map(m => m.user._id) }, accountStatus: 'active' })
           .select('fullName email globalRole').lean()
@@ -121,12 +156,19 @@ async function getProject(req, res) {
     Task.countDocuments({ project: project._id, status: { $ne: 'archived' } }),
     Task.countDocuments({ project: project._id, status: 'in_progress' }),
     Task.countDocuments({ project: project._id, status: 'completed' }),
-    Task.countDocuments({ project: project._id, status: 'blocked' })
+    Task.countDocuments({ project: project._id, status: 'blocked' }),
+    Milestone.find({ project: project._id }).sort({ status: -1, dueDate: 1 }).lean(),
+    Task.aggregate([
+      { $match: { project: project._id, milestone: { $ne: null }, status: { $ne: 'archived' } } },
+      { $group: { _id: '$milestone', total: { $sum: 1 }, done: { $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] } } } }
+    ])
   ]);
+  const countsBy = new Map(milestoneCounts.map(c => [c._id.toString(), c]));
+  milestones.forEach(m => { const c = countsBy.get(m._id.toString()) || { total: 0, done: 0 }; m.total = c.total; m.done = c.done; });
 
   const taskStats = { total: taskTotal, inProgress: taskInProgress, completed: taskCompleted, blocked: taskBlocked };
 
-  res.render('projects/show', { title: project.name, project, canManage, allUsers, userMember, taskStats });
+  res.render('projects/show', { title: project.name, project, canManage, allUsers, userMember, taskStats, milestones });
 }
 
 async function getEditProject(req, res) {
@@ -153,8 +195,11 @@ async function updateProject(req, res) {
   const { name, description, status } = req.body;
   const errors = [];
   if (!name || !name.trim()) errors.push('Project name is required.');
+  if (status && !['active', 'on_hold', 'completed', 'archived'].includes(status)) errors.push('Invalid status.');
+  const extras = await projectExtras(req.body, project);
+  errors.push(...extras.errors);
   if (errors.length) {
-    return res.render('projects/edit', { title: `Edit — ${project.name}`, project: { ...project.toObject(), ...req.body }, errors });
+    return res.status(422).render('projects/edit', { title: `Edit — ${project.name}`, project: { ...project.toObject(), ...req.body, key: project.key, taskCounter: project.taskCounter }, errors });
   }
 
   try {
@@ -165,6 +210,9 @@ async function updateProject(req, res) {
     project.slug = slug;
     project.description = description ? description.trim() : '';
     project.status = status || project.status;
+    if (extras.out.key) project.key = extras.out.key;
+    project.githubRepo = extras.out.githubRepo;
+    project.intakeSources = extras.out.intakeSources;
     await project.save();
 
     req.session.flash = { success: 'Project updated.' };
@@ -180,8 +228,9 @@ async function deleteProject(req, res) {
   const project = await Project.findById(req.params.id);
   if (!project) return res.status(404).render('errors/404', { title: '404 Not Found' });
 
-  const role = project.getMemberRole(req.user._id);
-  if (!isSystemAdmin(req.user) && !MANAGER_ROLES.includes(role)) {
+  // Permanent project deletion is a system-admin action (PERMISSIONS 'project:delete');
+  // managers archive instead.
+  if (!isSystemAdmin(req.user)) {
     return res.status(403).render('errors/403', { title: '403 Forbidden' });
   }
 
@@ -201,6 +250,7 @@ async function deleteProject(req, res) {
     FileRecord.deleteMany({ project: projectId }),
     Notification.deleteMany({ $or: [{ project: projectId }, { task: { $in: taskIds } }] }),
     Task.deleteMany({ project: projectId }),
+    Milestone.deleteMany({ project: projectId }),
   ]);
 
   await Project.findByIdAndDelete(projectId);

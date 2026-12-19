@@ -3,7 +3,9 @@ const ah = require('../utils/asyncHandler');
 const router = express.Router();
 const { isAuthenticated, checkRole } = require('../middleware/authMiddleware');
 const { requireProjectMember } = require('../middleware/projectMiddleware');
-const { getKanban } = require('../controllers/taskController');
+const { getKanban } = require('../controllers/taskListController');
+const { createMilestone, setMilestoneStatus, getWorkload } = require('../controllers/planningController');
+const { listTokens, createApiToken, revokeToken } = require('../controllers/tokenController');
 const {
   listProjects, getNewProject, createProject,
   getProject, getEditProject, updateProject, deleteProject, archiveProject,
@@ -26,5 +28,16 @@ router.post('/:id/members', isAuthenticated, ah(addMember));
 router.post('/:id/members/invite', isAuthenticated, ah(inviteMember));
 router.post('/:id/members/remove', isAuthenticated, ah(removeMember));
 router.get('/:id/kanban', isAuthenticated, requireProjectMember, ah(getKanban));
+
+// Planning
+router.get('/:id/workload', isAuthenticated, requireProjectMember, ah(getWorkload));
+router.post('/:id/milestones', isAuthenticated, requireProjectMember, ah(createMilestone));
+router.post('/:id/milestones/:milestoneId/close', isAuthenticated, requireProjectMember, ah(setMilestoneStatus('closed')));
+router.post('/:id/milestones/:milestoneId/reopen', isAuthenticated, requireProjectMember, ah(setMilestoneStatus('open')));
+
+// Scoped API tokens (only when FEATURE_API is on)
+router.get('/:id/tokens', isAuthenticated, requireProjectMember, ah(listTokens));
+router.post('/:id/tokens', isAuthenticated, requireProjectMember, ah(createApiToken));
+router.post('/:id/tokens/:tokenId/revoke', isAuthenticated, requireProjectMember, ah(revokeToken));
 
 module.exports = router;

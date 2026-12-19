@@ -1,14 +1,10 @@
 const Comment = require('../models/Comment');
 const Task = require('../models/Task');
 const { notify, notifyMany } = require('../utils/notify');
-const { sendEmail } = require('../services/emailService');
 const { mentionEmail: mentionEmailHtml } = require('../services/emailTemplates');
 const { MANAGER_ROLES, isSystemAdmin } = require('../utils/roles');
-
-async function safeSend(to, subject, html) {
-  try { await sendEmail(to, subject, html); }
-  catch (err) { console.error('Mention email failed:', err.message); }
-}
+const { deliver } = require('../services/notificationService');
+const policy = require('../services/taskPolicy');
 
 async function addComment(req, res) {
   const { content } = req.body;
@@ -38,6 +34,8 @@ async function addComment(req, res) {
   const mentionedUsers = [];
   project.members.forEach(m => {
     if (m.user._id.toString() === req.user._id.toString()) return;
+    // Only people who may see the task are notified (no confidential title leaks).
+    if (!policy.canSeeTask(m.user, m.role, task)) return;
     const escaped = m.user.fullName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`@${escaped}`, 'i').test(trimmedContent)) {
       const idStr = m.user._id.toString();
@@ -49,13 +47,16 @@ async function addComment(req, res) {
   });
 
   if (mentionedIds.size > 0) {
-    await notifyMany([...mentionedIds], 'task_mention',
-      `${req.user.fullName} mentioned you in a comment on "${task.title}".`, opts);
-    await Promise.all(mentionedUsers.filter(u => u.email).map(u =>
-      safeSend(u.email,
-        `${req.user.fullName} mentioned you on "${task.title}"`,
-        mentionEmailHtml(u.fullName, req.user.fullName, task.title, project.name, taskPath))
-    ));
+    await Promise.all(mentionedUsers.map(u => deliver({
+      recipient: u._id,
+      type: 'task_mention',
+      message: `${req.user.fullName} mentioned you in a comment on "${task.title}".`,
+      link: opts,
+      email: {
+        subject: `${req.user.fullName} mentioned you on "${task.title}"`,
+        html: mentionEmailHtml(u.fullName, req.user.fullName, task.title, project.name, taskPath)
+      }
+    })));
   }
 
   // Notify assignee and task creator — skip the commenter and anyone already mentioned

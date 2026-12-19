@@ -1,0 +1,21 @@
+<div class="page-header">
+  <div>
+    <a href="/notifications" class="back-link">← Notifications</a>
+    <h1 class="page-title">Notification preferences</h1>
+    <p class="page-desc">Choose which events also send you an email. In-app notifications always stay on.</p>
+  </div>
+</div>
+
+<form method="POST" action="/notifications/preferences" class="panel">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <fieldset class="panel-body form-stack">
+    <legend class="form-label">Email me when…</legend>
+    <% Object.entries(types).forEach(([key, label]) => { %>
+      <label class="form-checkbox-label">
+        <input type="checkbox" name="emailOn" value="<%= key %>" <%= off.includes(key) ? '' : 'checked' %> />
+        <span><%= label %></span>
+      </label>
+    <% }) %>
+    <div><button type="submit" class="btn btn--primary">Save preferences</button></div>
+  </fieldset>
+</form>

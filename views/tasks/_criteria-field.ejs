@@ -1,0 +1,15 @@
+<%
+  // Params: t (task values or form body), criteriaLocked (boolean)
+  const critText = t && t.acceptanceCriteriaText !== undefined
+    ? t.acceptanceCriteriaText
+    : ((t && t.acceptanceCriteria) || []).map(c => c.text).join('\n');
+%>
+<div class="form-group">
+  <label for="acceptanceCriteriaText" class="form-label">Acceptance criteria <span class="form-label-optional">one per line</span></label>
+  <textarea id="acceptanceCriteriaText" name="acceptanceCriteriaText" class="form-textarea" rows="4"
+    placeholder="Invalid evidence is rejected.&#10;Regression tests pass."
+    <%= criteriaLocked ? 'readonly aria-describedby=criteriaHint' : '' %>><%= critText %></textarea>
+  <span class="form-hint" id="criteriaHint">
+    <% if (criteriaLocked) { %>Reopen the task to change its criteria.<% } else { %>The reviewer confirms each line before approving. Submitting needs evidence or a note when criteria are set.<% } %>
+  </span>
+</div>

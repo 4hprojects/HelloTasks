@@ -1,0 +1,20 @@
+<%
+  // Params: p (project values or form body), keyLocked (boolean)
+  const v = k => (p && p[k] !== undefined && p[k] !== null) ? p[k] : '';
+  const sources = Array.isArray(p && p.intakeSources) ? p.intakeSources.join(', ') : v('intakeSources');
+%>
+<div class="form-group">
+  <label for="key" class="form-label">Ticket prefix <span class="form-label-optional"><%= keyLocked ? 'fixed' : 'optional' %></span></label>
+  <input type="text" id="key" name="key" class="form-input" maxlength="10" pattern="[A-Za-z][A-Za-z0-9]{1,9}" value="<%= v('key') %>" <%= keyLocked ? 'readonly' : '' %> aria-describedby="keyHint" />
+  <span class="form-hint" id="keyHint"><%= keyLocked ? 'Tickets were issued with this prefix, so it cannot change.' : 'Tickets show as PREFIX-1, PREFIX-2… Left blank, one is made from the name.' %></span>
+</div>
+<div class="form-group">
+  <label for="githubRepo" class="form-label">GitHub repository <span class="form-label-optional">optional</span></label>
+  <input type="text" id="githubRepo" name="githubRepo" class="form-input" maxlength="200" placeholder="4hprojects/HelloTasks" value="<%= v('githubRepo') %>" />
+  <span class="form-hint">Links pull requests and commits that mention a ticket ID (needs the GitHub integration).</span>
+</div>
+<div class="form-group">
+  <label for="intakeSources" class="form-label">Hello intake sources <span class="form-label-optional">comma-separated</span></label>
+  <input type="text" id="intakeSources" name="intakeSources" class="form-input" maxlength="200" placeholder="hellodeploy, hellorun" value="<%= sources %>" />
+  <span class="form-hint">Hello services allowed to file tasks here (needs the intake integration).</span>
+</div>

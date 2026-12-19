@@ -1,0 +1,81 @@
+<%
+  const actionBadge = { create: 'success', update: 'primary', unchanged: 'neutral', conflict: 'warning', invalid: 'danger' };
+  const actionLabel = { create: 'New', update: 'Will update', unchanged: 'Unchanged', conflict: 'Conflict — skipped', invalid: 'Invalid' };
+%>
+<div class="page-header">
+  <div>
+    <a href="/projects/<%= project._id %>/tasks" class="back-link">← <%= project.name %> tasks</a>
+    <h1 class="page-title">Import a Markdown plan</h1>
+    <p class="page-desc">Paste a plan (format v<%= formatVersion %>). You will see a preview before anything is saved. Re-importing the same plan never creates duplicates.</p>
+  </div>
+</div>
+
+<% if (result) { %>
+  <div class="alert alert--success" role="status">
+    Plan <strong><%= result.planId %></strong> revision <%= result.revision %> imported:
+    <%= result.created %> created, <%= result.updated %> updated, <%= result.unchanged %> unchanged, <%= result.conflicts %> skipped as conflicts.
+    <a class="subtle-link" href="/projects/<%= project._id %>/tasks">Open the task list</a>
+  </div>
+<% } %>
+
+<% if (preview) { %>
+  <div class="panel">
+    <div class="panel-header">
+      <h3 class="panel-title">Preview<% if (preview.plan.planId) { %>: <%= preview.plan.title || preview.plan.planId %> <span class="text-secondary text-sm">(<%= preview.plan.planId %>, revision <%= preview.plan.revision %>)</span><% } %></h3>
+    </div>
+    <div class="panel-body">
+      <% if (preview.errors.length) { %>
+        <div class="alert alert--error" role="alert">
+          <p><strong>The plan has problems. Fix them and preview again.</strong></p>
+          <ul>
+            <% preview.errors.forEach(e => { %><li><% if (e.line) { %>Line <%= e.line %>: <% } %><%= e.message %></li><% }) %>
+          </ul>
+        </div>
+      <% } %>
+      <% if (preview.entries.length) { %>
+      <div class="table-scroll">
+        <table class="data-table">
+          <caption class="sr-only">Tasks in this plan</caption>
+          <thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Priority</th><th scope="col">Criteria</th><th scope="col">Depends on</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            <% preview.entries.forEach(e => { %>
+              <tr>
+                <td><code><%= e.externalId %></code><% if (e.existingTicket) { %><br><span class="text-secondary text-sm"><%= e.existingTicket %></span><% } %></td>
+                <td><%= e.title %></td>
+                <td><%= e.priority %></td>
+                <td class="num"><%= e.criteria.length %></td>
+                <td><%= e.dependsOn.length ? e.dependsOn.join(', ') : '—' %></td>
+                <td>
+                  <span class="badge badge--<%= actionBadge[e.action] %>"><%= actionLabel[e.action] %></span>
+                  <% if (e.reason) { %><div class="text-secondary text-sm"><%= e.reason %></div><% } %>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <% } %>
+      <% if (preview.canApply) { %>
+        <form method="POST" action="/projects/<%= project._id %>/tasks/import/confirm" class="mt-sm">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <textarea name="plan" hidden><%= text %></textarea>
+          <button type="submit" class="btn btn--primary" data-loading-text="Importing...">Import these tasks</button>
+        </form>
+      <% } else if (!preview.errors.length) { %>
+        <p class="text-secondary">Nothing to import: every task is unchanged or in conflict.</p>
+      <% } %>
+    </div>
+  </div>
+<% } %>
+
+<form method="POST" action="/projects/<%= project._id %>/tasks/import/preview" class="panel mt-sm">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <div class="panel-body form-stack">
+    <div class="form-group">
+      <label for="plan" class="form-label">Plan text</label>
+      <textarea id="plan" name="plan" class="form-textarea form-textarea--mono" rows="16" maxlength="<%= limits.maxBytes %>" required placeholder="# Plan: Example&#10;Plan ID: <%= project.key || 'HT' %>-PLAN-1&#10;Revision: 1&#10;Project: <%= project.key || 'HT' %>&#10;&#10;## Phase 1&#10;### EX-001 First task&#10;Priority: High&#10;Depends on: none&#10;Acceptance criteria:&#10;- It works.&#10;Evidence: PR URL"><%= text %></textarea>
+      <span class="form-hint">Up to <%= limits.maxTasks %> tasks and <%= limits.maxBytes / 1024 %> KB. Started, reviewed or finished tasks are never overwritten. See docs/reference/plan-format.md.</span>
+    </div>
+    <div><button type="submit" class="btn btn--outline">Preview</button></div>
+  </div>
+</form>

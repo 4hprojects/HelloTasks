@@ -11,7 +11,9 @@
       <span class="priority-dot priority-dot--<%= task.priority %> priority-dot--lg"></span>
       <div class="task-show-hero-info">
         <div class="task-show-title-row">
+          <code class="ticket-chip ticket-chip--lg"><%= ticket %></code>
           <h1 class="task-show-name"><%= task.title %></h1>
+          <% if (task.type && task.type !== 'task') { %><span class="badge badge--info"><%= task.type %></span><% } %>
           <% if (task.isConfidential) { %><span class="badge badge--warning">Confidential</span><% } %>
           <% if (task.requiresLeadApproval) { %><span class="badge badge--neutral">Lead sign-off</span><% } %>
         </div>
@@ -22,26 +24,47 @@
         </div>
       </div>
     </div>
-    <% if (canEdit) { %>
     <div class="task-show-hero-actions">
-      <a href="/projects/<%= project._id %>/tasks/<%= task._id %>/edit" class="btn btn--outline btn--sm">Edit</a>
-      <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/duplicate" class="inline-form">
+      <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/pin" class="inline-form">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <button type="submit" class="btn btn--ghost btn--sm">Duplicate</button>
+        <button type="submit" class="btn btn--ghost btn--sm" aria-pressed="<%= pinned ? 'true' : 'false' %>"><%= pinned ? 'Unpin' : 'Pin' %></button>
       </form>
-      <% if (['super_admin','system_admin','project_lead','manager','owner'].includes(projectRole)) { %>
-        <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/archive" class="inline-form" data-confirm="Archive this task?">
+      <% if (canEdit) { %>
+        <a href="/projects/<%= project._id %>/tasks/<%= task._id %>/edit" class="btn btn--outline btn--sm">Edit</a>
+      <% } %>
+      <% if (canEdit && projectRole !== 'viewer') { %>
+        <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/duplicate" class="inline-form">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <button type="submit" class="btn btn--ghost btn--sm">Archive</button>
+          <button type="submit" class="btn btn--ghost btn--sm">Duplicate</button>
         </form>
-        <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/delete" class="inline-form" data-confirm="Permanently delete this task? This cannot be undone.">
+      <% } %>
+      <% if (canManage) { %>
+        <% if (task.status === 'archived') { %>
+          <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/restore" class="inline-form">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <button type="submit" class="btn btn--primary btn--sm">Restore</button>
+          </form>
+        <% } else { %>
+          <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/archive" class="inline-form" data-confirm="Archive this task? You can restore it later.">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <button type="submit" class="btn btn--ghost btn--sm">Archive</button>
+          </form>
+        <% } %>
+        <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/delete" class="inline-form" data-confirm="Permanently delete this task, its comments and files? This cannot be undone. Archive keeps the history.">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>">
           <button type="submit" class="btn btn--danger btn--sm">Delete</button>
         </form>
       <% } %>
     </div>
-    <% } %>
   </div>
+
+  <% if (task.status === 'blocked') { %>
+    <div class="alert alert--error" role="status">
+      <span><strong>Blocked:</strong> <%= task.blockedReason || 'no reason given' %><% if (task.ownerAction) { %> · waiting on owner action <code><%= task.ownerAction %></code><% } %></span>
+    </div>
+  <% } else if (task.ownerAction) { %>
+    <div class="alert alert--warning" role="status"><span>Waiting on owner action <code><%= task.ownerAction %></code>.</span></div>
+  <% } %>
 
   <div class="task-layout">
 
@@ -52,6 +75,89 @@
       <div class="panel">
         <div class="panel-header"><h3 class="panel-title">Description</h3></div>
         <div class="panel-body"><p class="task-description"><%= task.description %></p></div>
+      </div>
+      <% } %>
+
+      <% const criteria = task.acceptanceCriteria || []; %>
+      <% if (criteria.length) { %>
+      <div class="panel" id="criteria">
+        <div class="panel-header">
+          <h3 class="panel-title">Acceptance criteria <span class="panel-title-count"><%= criteria.filter(c => c.met).length %>/<%= criteria.length %> confirmed</span></h3>
+        </div>
+        <div class="panel-body">
+          <ul class="criteria-list">
+            <% criteria.forEach(c => { %>
+              <li class="criteria-item<%= c.met ? ' criteria-item--met' : '' %>">
+                <span class="criteria-mark" aria-hidden="true"><%= c.met ? '✓' : '○' %></span>
+                <span><%= c.text %></span>
+                <span class="sr-only"><%= c.met ? '(confirmed by reviewer)' : '(not yet confirmed)' %></span>
+              </li>
+            <% }) %>
+          </ul>
+          <p class="form-hint">The reviewer confirms each criterion when approving.</p>
+        </div>
+      </div>
+      <% } %>
+
+      <div class="panel" id="evidence">
+        <div class="panel-header">
+          <h3 class="panel-title">Evidence <span class="panel-title-count"><%= (task.evidence || []).length %></span></h3>
+        </div>
+        <div class="panel-body">
+          <% if (!(task.evidence || []).length) { %>
+            <p class="empty-state">No evidence yet. Link a pull request, commit, test report, deployment or document.</p>
+          <% } else { %>
+            <ul class="evidence-list">
+              <% task.evidence.forEach(e => { %>
+                <li class="evidence-item">
+                  <span class="badge badge--neutral badge--xs"><%= e.kind.replace('_', ' ') %></span>
+                  <a href="<%= e.url %>" target="_blank" rel="noopener noreferrer nofollow" class="meta-link"><%= e.label || e.url %></a>
+                  <span class="text-secondary text-sm"><%= e.source && e.source !== 'user' ? e.source : '' %> <%= new Date(e.addedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) %></span>
+                  <% if (canManage && !['approved','completed'].includes(task.status)) { %>
+                    <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/evidence/<%= e._id %>/delete" class="inline-form" data-confirm="Remove this evidence link?">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                      <button type="submit" class="btn btn--ghost btn--xs" aria-label="Remove evidence <%= e.label || e.url %>">Remove</button>
+                    </form>
+                  <% } %>
+                </li>
+              <% }) %>
+            </ul>
+          <% } %>
+          <% if ((canEdit || ['quality_manager','manager','owner','project_lead','system_admin'].includes(projectRole)) && projectRole !== 'viewer' && task.status !== 'archived') { %>
+            <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/evidence" class="evidence-form">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <label for="evidenceKind" class="sr-only">Kind</label>
+              <select id="evidenceKind" name="kind" class="form-select">
+                <% evidenceKinds.forEach(k => { %><option value="<%= k %>"><%= k.replace('_', ' ') %></option><% }) %>
+              </select>
+              <label for="evidenceUrl" class="sr-only">Link</label>
+              <input type="url" id="evidenceUrl" name="url" class="form-input" placeholder="https://…" required maxlength="2000" />
+              <label for="evidenceLabel" class="sr-only">Label</label>
+              <input type="text" id="evidenceLabel" name="label" class="form-input" placeholder="Label (optional)" maxlength="200" />
+              <button type="submit" class="btn btn--outline btn--sm">Add</button>
+            </form>
+          <% } %>
+        </div>
+      </div>
+
+      <% const relLink = t => t.visible ? `<a href="/projects/${project._id}/tasks/${t._id}" class="task-link">${escapeHtml(t.ticket)} ${escapeHtml(t.title)}</a> <span class="badge badge--neutral badge--xs">${escapeHtml(statusLabels[t.status] || t.status)}</span>` : `<span class="text-muted">${escapeHtml(t.ticket)} Confidential task</span>`; %>
+      <% if (parentTask || subtasks.length || dependencies.length || dependents.length || canManage) { %>
+      <div class="panel" id="relations">
+        <div class="panel-header">
+          <h3 class="panel-title">Related tasks</h3>
+          <% if (canManage && !task.parent && task.status !== 'archived') { %>
+            <a href="/projects/<%= project._id %>/tasks/new?parent=<%= task._id %>" class="btn btn--ghost btn--sm">+ Subtask</a>
+          <% } %>
+        </div>
+        <div class="panel-body">
+          <dl class="detail-list">
+            <% if (parentTask) { %><dt>Parent</dt><dd><%- relLink(parentTask) %></dd><% } %>
+            <% if (subtasks.length) { %><dt>Subtasks (<%= subtasks.filter(t => t.status === 'completed').length %>/<%= subtasks.length %> done)</dt><dd><ul class="rel-list"><% subtasks.forEach(t => { %><li><%- relLink(t) %></li><% }) %></ul></dd><% } %>
+            <% if (dependencies.length) { %><dt>Depends on</dt><dd><ul class="rel-list"><% dependencies.forEach(t => { %><li><%- relLink(t) %></li><% }) %></ul></dd><% } %>
+            <% if (dependents.length) { %><dt>Blocks</dt><dd><ul class="rel-list"><% dependents.forEach(t => { %><li><%- relLink(t) %></li><% }) %></ul></dd><% } %>
+            <% if (!parentTask && !subtasks.length && !dependencies.length && !dependents.length) { %><dd class="text-secondary">No related tasks. Set a parent or dependencies on the edit page.</dd><% } %>
+          </dl>
+        </div>
       </div>
       <% } %>
 
@@ -91,31 +197,58 @@
       </div>
       <% } %>
 
-      <!-- Status update -->
-      <% if (availableTransitions.length > 0) { %>
-      <div class="panel">
+      <!-- Status update: the keyboard-friendly way to move work (same rules as the board) -->
+      <% if (transitions.length > 0) { %>
+      <% const allowedNow = transitions.filter(t => !t.blockedReason); const notNow = transitions.filter(t => t.blockedReason); %>
+      <div class="panel" id="status">
         <div class="panel-header"><h3 class="panel-title">Update Status</h3></div>
         <div class="panel-body">
+          <% if (selfReview) { %>
+            <p class="alert alert--info"><span>You did or submitted this work, so someone else must review it.</span></p>
+          <% } %>
           <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/status" class="status-update-form">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <div class="form-row">
               <div class="form-group">
                 <label for="newStatus" class="form-label">Move to</label>
                 <select id="newStatus" name="newStatus" class="form-select">
-                  <% availableTransitions.forEach(s => { %>
-                    <option value="<%= s %>"><%= statusLabels[s] %></option>
+                  <% transitions.forEach(t => { %>
+                    <option value="<%= t.status %>"><%= t.label %><%= t.blockedReason && !(isSysAdmin && selfReview) ? ' (needs attention)' : '' %></option>
                   <% }) %>
                 </select>
               </div>
               <div class="form-group" style="flex:2">
-                <label for="statusNote" class="form-label">Note <span class="text-secondary">(optional)</span></label>
-                <input type="text" id="statusNote" name="note" class="form-input" placeholder="Reason or context…" />
+                <label for="statusNote" class="form-label">Note <span class="text-secondary">(required to block, return or submit without evidence)</span></label>
+                <input type="text" id="statusNote" name="note" class="form-input" maxlength="2000" placeholder="Reason or context…" />
               </div>
             </div>
+            <% if (task.status === 'ready_for_review' && (task.acceptanceCriteria || []).length && transitions.some(t => t.status === 'approved')) { %>
+              <fieldset class="criteria-confirm">
+                <legend class="form-label">To approve, confirm each acceptance criterion</legend>
+                <% task.acceptanceCriteria.forEach((c, i) => { %>
+                  <label class="form-checkbox-label"><input type="checkbox" name="criteriaMet" value="<%= i %>" <%= c.met ? 'checked' : '' %> /> <span><%= c.text %></span></label>
+                <% }) %>
+              </fieldset>
+            <% } %>
+            <% if (isSysAdmin && selfReview) { %>
+              <fieldset class="override-box">
+                <legend class="form-label">System admin override</legend>
+                <label class="form-checkbox-label"><input type="checkbox" name="override" value="on" /> <span>Approve my own work as an exception</span></label>
+                <label for="overrideReason" class="form-label">Reason (at least 10 characters, recorded in the audit log)</label>
+                <input type="text" id="overrideReason" name="overrideReason" class="form-input" maxlength="500" />
+              </fieldset>
+            <% } %>
             <button type="submit" class="btn btn--primary btn--sm" data-loading-text="Saving...">Update Status</button>
           </form>
+          <% if (notNow.length) { %>
+            <ul class="transition-hints">
+              <% notNow.forEach(t => { %><li><strong><%= t.label %>:</strong> <%= t.blockedReason %></li><% }) %>
+            </ul>
+          <% } %>
         </div>
       </div>
+      <% } else if (task.status !== 'archived') { %>
+      <div class="panel"><div class="panel-body"><p class="text-secondary text-sm">Your role cannot change this task's status right now.</p></div></div>
       <% } %>
 
       <!-- QA Review info -->
@@ -127,6 +260,7 @@
             <span class="badge badge--<%= task.qaReview.decision === 'approved' ? 'success' : 'warning' %>">
               <%= task.qaReview.decision === 'approved' ? 'Approved' : 'Returned for Refinement' %>
             </span>
+            <% if (task.qaReview.override) { %><span class="badge badge--warning">admin override</span><% } %>
             <span class="text-secondary text-sm">by <%= task.qaReview.reviewedBy.fullName %> on <%= new Date(task.qaReview.reviewedAt).toLocaleDateString() %></span>
             <% if (task.qaReview.note) { %><p class="review-note"><%= task.qaReview.note %></p><% } %>
           </div>
@@ -171,6 +305,31 @@
           </ol>
         </div>
       </div>
+
+      <% if (checkpoints.length) { %>
+      <div class="panel" id="agent-runs">
+        <div class="panel-header"><h3 class="panel-title">Agent runs <span class="panel-title-count"><%= checkpoints.length %></span></h3></div>
+        <div class="panel-body">
+          <ul class="checkpoint-list">
+            <% checkpoints.forEach(c => { %>
+              <li class="checkpoint-item">
+                <div><strong><%= c.agent || 'agent' %></strong> <code><%= c.runId %></code> <span class="badge badge--neutral badge--xs"><%= c.status.replace('_', ' ') %></span>
+                  <span class="text-secondary text-sm"><%= new Date(c.updatedAt).toLocaleString('en-US', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) %></span></div>
+                <% if (c.branch || c.commit) { %><div class="text-sm"><%= c.repository %> <code><%= c.branch %></code> <code><%= (c.commit || '').slice(0, 10) %></code></div><% } %>
+                <% if (c.summary) { %><p class="timeline-note"><%= c.summary %></p><% } %>
+                <% if (c.testSummary) { %><p class="text-sm">Tests: <%= c.testSummary %></p><% } %>
+                <% if (c.ownerAction) { %><p class="text-sm">Waiting on owner action <code><%= c.ownerAction %></code></p><% } %>
+                <% if (c.nextStep) { %><p class="text-sm text-secondary">Next: <%= c.nextStep %></p><% } %>
+                <% (c.evidenceUrls || []).forEach(u => { %><a href="<%= u %>" class="meta-link text-sm" target="_blank" rel="noopener noreferrer nofollow"><%= u %></a> <% }) %>
+              </li>
+            <% }) %>
+          </ul>
+          <% if (task.agentLease && task.agentLease.runId && new Date(task.agentLease.expiresAt) > new Date()) { %>
+            <p class="form-hint">Claimed by <%= task.agentLease.label %> (run <code><%= task.agentLease.runId %></code>) until <%= new Date(task.agentLease.expiresAt).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila' }) %>.</p>
+          <% } %>
+        </div>
+      </div>
+      <% } %>
 
       <!-- Files -->
       <div class="panel" id="files">
@@ -373,9 +532,29 @@
 
       <div class="meta-card">
         <div class="meta-row">
+          <span class="meta-label">Ticket</span>
+          <code class="meta-value"><%= ticket %></code>
+        </div>
+        <div class="meta-row">
           <span class="meta-label">Status</span>
           <span class="badge badge--<%= statusBadge %>"><%= statusLabels[task.status] %></span>
         </div>
+        <div class="meta-row">
+          <span class="meta-label">Type</span>
+          <span class="meta-value"><%= (task.type || 'task').charAt(0).toUpperCase() + (task.type || 'task').slice(1) %></span>
+        </div>
+        <% if (milestone) { %>
+        <div class="meta-row">
+          <span class="meta-label">Milestone</span>
+          <span class="meta-value"><%= milestone.name %></span>
+        </div>
+        <% } %>
+        <% if ((task.labels || []).length) { %>
+        <div class="meta-row meta-row--wrap">
+          <span class="meta-label">Labels</span>
+          <span class="meta-value"><% task.labels.forEach(l => { %><a class="label-chip" href="/projects/<%= project._id %>/tasks?label=<%= encodeURIComponent(l) %>"><%= l %></a> <% }) %></span>
+        </div>
+        <% } %>
         <div class="meta-row">
           <span class="meta-label">Priority</span>
           <span class="meta-priority">

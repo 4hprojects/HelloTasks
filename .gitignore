@@ -5,3 +5,7 @@ env
 .vscode/
 npm-debug.log*
 *.log
+
+# Playwright output
+test-results/
+playwright-report/

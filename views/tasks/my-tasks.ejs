@@ -7,7 +7,7 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">My Tasks</h1>
-    <p class="page-desc">Tasks assigned to you across all projects.</p>
+    <p class="page-desc">Your assignments, pinned tasks and work waiting for your review, across all projects.</p>
   </div>
 </div>
 
@@ -39,7 +39,8 @@
   <% } %>
 </form>
 
-<% if (total === 0) { %>
+<% const reviewQueueList = typeof reviewQueue !== 'undefined' ? reviewQueue : []; const pinnedList = typeof pinned !== 'undefined' ? pinned : []; const blockedList = typeof blocked !== 'undefined' ? blocked : []; %>
+<% if (total === 0 && !reviewQueueList.length && !pinnedList.length) { %>
   <div class="panel">
     <div class="panel-body">
       <div class="proj-empty-state">
@@ -51,7 +52,7 @@
   </div>
 <% } else { %>
 
-  <p class="results-count"><%= total %> task<%= total !== 1 ? 's' : '' %></p>
+  <p class="results-count"><%= total %> assigned task<%= total !== 1 ? 's' : '' %><% if (reviewQueueList.length) { %> · <%= reviewQueueList.length %> waiting for your review<% } %></p>
 
   <%
     // renderSection output is printed unescaped, so every dynamic value must go through esc().
@@ -87,6 +88,7 @@
 
         html += `<tr class="task-row">
           <td class="task-cell">
+            ${task.ticket ? `<code class="ticket-chip">${esc(task.ticket)}</code>` : ''}
             <a href="${esc(taskUrl)}" class="task-link">${esc(task.title)}</a>
             ${task.isConfidential ? '<span class="badge badge--warning badge--xs">confidential</span>' : ''}
           </td>
@@ -107,6 +109,9 @@
     }
   %>
 
+  <%- renderSection(pinnedList, 'Pinned', 'my-tasks-section-title--primary') %>
+  <%- renderSection(reviewQueueList, 'Waiting for your review', 'my-tasks-section-title--info') %>
+  <%- renderSection(blockedList, 'Blocked', 'my-tasks-section-title--danger') %>
   <%- renderSection(overdue,  'Overdue',       'my-tasks-section-title--danger') %>
   <%- renderSection(thisWeek, 'Due This Week',  'my-tasks-section-title--warning') %>
   <%- renderSection(later,    'Later & No Date','') %>

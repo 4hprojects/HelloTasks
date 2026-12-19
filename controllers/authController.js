@@ -16,8 +16,14 @@ function saveSession(req) {
   return new Promise((resolve, reject) => req.session.save(err => (err ? reject(err) : resolve())));
 }
 
+// Invite-only unless an admin turned registration on (fails closed without a settings record).
+async function registrationOpen() {
+  const settings = await AppSetting.findById('app').lean();
+  return !!(settings && settings.openRegistration);
+}
+
 async function getRegister(req, res) {
-  res.render('auth/register', { title: 'Create Account' });
+  res.render('auth/register', { title: 'Create Account', registrationOpen: await registrationOpen() });
 }
 
 async function postRegister(req, res) {
@@ -28,8 +34,7 @@ async function postRegister(req, res) {
       req.session.flash = { error: 'Security check failed. Please try again.' };
       return res.redirect('/register');
     }
-    const settings = await AppSetting.findById('app');
-    if (settings && !settings.openRegistration) {
+    if (!(await registrationOpen())) {
       req.session.flash = { error: 'Registration is currently closed. Please contact an administrator.' };
       return res.redirect('/register');
     }
@@ -43,7 +48,7 @@ async function postRegister(req, res) {
       req.session.flash = { error: 'An account with that email already exists.' };
       return res.redirect('/register');
     }
-    if (password.length < 8) {
+    if (typeof password !== 'string' || password.length < 8) {
       req.session.flash = { error: 'Password must be at least 8 characters.' };
       return res.redirect('/register');
     }
@@ -198,7 +203,7 @@ async function postResetPassword(req, res) {
       req.session.flash = { error: 'Passwords do not match.' };
       return res.redirect(`/reset-password/${token}`);
     }
-    if (password.length < 8) {
+    if (typeof password !== 'string' || password.length < 8) {
       req.session.flash = { error: 'Password must be at least 8 characters.' };
       return res.redirect(`/reset-password/${token}`);
     }
@@ -248,7 +253,7 @@ async function postAcceptInvite(req, res) {
       req.session.flash = { error: 'Passwords do not match.' };
       return res.redirect(`/accept-invite/${token}`);
     }
-    if (password.length < 8) {
+    if (typeof password !== 'string' || password.length < 8) {
       req.session.flash = { error: 'Password must be at least 8 characters.' };
       return res.redirect(`/accept-invite/${token}`);
     }

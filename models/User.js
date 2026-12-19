@@ -45,7 +45,13 @@ const userSchema = new mongoose.Schema({
   inviteExpires: Date,
   failedLoginAttempts: { type: Number, default: 0 },
   lockoutUntil: { type: Date, default: null },
-  lastLoginAt: { type: Date, default: null }
+  lastLoginAt: { type: Date, default: null },
+  // Tasks pinned to the top of My Tasks.
+  pinnedTasks: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Task' }],
+  // Email opt-outs per notification type. In-app notifications are always kept.
+  notificationPrefs: {
+    emailOff: [{ type: String }]
+  }
 }, { timestamps: true });
 
 userSchema.index({ accountStatus: 1 });

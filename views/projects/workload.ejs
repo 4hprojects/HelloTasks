@@ -1,0 +1,44 @@
+<div class="page-header">
+  <div>
+    <a href="/projects/<%= project._id %>" class="back-link">← <%= project.name %></a>
+    <h1 class="page-title">Workload</h1>
+    <p class="page-desc">Open tasks per member. Counts show where work piles up; they are not a ranking.</p>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-body no-padding table-scroll">
+    <% if (!members.length) { %>
+      <p class="empty-state">No contributors in this project yet.</p>
+    <% } else { %>
+    <table class="data-table">
+      <caption class="sr-only">Open tasks per member</caption>
+      <thead>
+        <tr>
+          <th scope="col">Member</th>
+          <th scope="col" class="num">Open</th>
+          <th scope="col" class="num">In progress</th>
+          <th scope="col" class="num">In review</th>
+          <th scope="col" class="num">Blocked</th>
+          <th scope="col" class="num">Overdue</th>
+          <th scope="col" class="num">High/critical</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% members.forEach(m => { %>
+          <tr>
+            <th scope="row"><%= m.name %></th>
+            <td class="num"><%= m.open %></td>
+            <td class="num"><%= m.inProgress %></td>
+            <td class="num"><%= m.review %></td>
+            <td class="num<%= m.blocked ? ' text-danger' : '' %>"><%= m.blocked %></td>
+            <td class="num<%= m.overdue ? ' text-danger' : '' %>"><%= m.overdue %></td>
+            <td class="num"><%= m.critical %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+    <% } %>
+  </div>
+</div>
+<p class="text-secondary text-sm mt-sm"><%= unassigned %> open task<%= unassigned === 1 ? '' : 's' %> unassigned. <a class="subtle-link" href="/projects/<%= project._id %>/tasks?assigneeId=unassigned">View</a></p>

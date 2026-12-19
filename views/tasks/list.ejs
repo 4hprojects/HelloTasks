@@ -5,40 +5,47 @@
   </div>
   <div class="header-actions">
     <a href="/projects/<%= project._id %>/kanban" class="btn btn--outline btn--sm">Kanban Board</a>
-    <a href="/projects/<%= project._id %>/tasks/new" class="btn btn--primary btn--sm">+ New Task</a>
+    <a href="/projects/<%= project._id %>/tasks/export.csv" class="btn btn--ghost btn--sm">Export CSV</a>
+    <% if (projectRole !== 'viewer') { %><a href="/projects/<%= project._id %>/tasks/new" class="btn btn--primary btn--sm">+ New Task</a><% } %>
   </div>
 </div>
 
 <form method="GET" action="/projects/<%= project._id %>/tasks" class="filter-bar">
-  <input type="text" name="search" class="form-input filter-search" placeholder="Search tasks…" value="<%= filters.search %>" />
-  <select name="status" class="form-select filter-select" data-autosubmit>
+  <input type="text" name="search" class="form-input filter-search" placeholder="Search title, label or <%= project.key ? project.key + '-12' : 'ticket' %>…" aria-label="Search tasks" maxlength="100" value="<%= filters.search %>" />
+  <select name="type" class="form-select filter-select" data-autosubmit aria-label="Type">
+    <option value="">All types</option>
+    <% taskTypes.forEach(ty => { %><option value="<%= ty %>" <%= filters.type === ty ? 'selected' : '' %>><%= ty.charAt(0).toUpperCase() + ty.slice(1) %></option><% }) %>
+  </select>
+  <% if (filters.label) { %><input type="hidden" name="label" value="<%= filters.label %>" /><span class="label-chip">label: <%= filters.label %></span><% } %>
+  <select name="status" class="form-select filter-select" data-autosubmit aria-label="Status">
     <option value="">All statuses</option>
     <% Object.entries(statusLabels).filter(([k]) => k !== 'archived').forEach(([k, v]) => { %>
       <option value="<%= k %>" <%= filters.status === k ? 'selected' : '' %>><%= v %></option>
     <% }) %>
   </select>
-  <select name="priority" class="form-select filter-select" data-autosubmit>
+  <select name="priority" class="form-select filter-select" data-autosubmit aria-label="Priority">
     <option value="">All priorities</option>
     <option value="critical" <%= filters.priority === 'critical' ? 'selected' : '' %>>Critical</option>
     <option value="high"     <%= filters.priority === 'high'     ? 'selected' : '' %>>High</option>
     <option value="medium"   <%= filters.priority === 'medium'   ? 'selected' : '' %>>Medium</option>
     <option value="low"      <%= filters.priority === 'low'      ? 'selected' : '' %>>Low</option>
   </select>
-  <select name="assigneeId" class="form-select filter-select" data-autosubmit>
+  <select name="assigneeId" class="form-select filter-select" data-autosubmit aria-label="Assignee">
     <option value="">All assignees</option>
     <option value="unassigned" <%= filters.assigneeId === 'unassigned' ? 'selected' : '' %>>Unassigned</option>
     <% assignableUsers.forEach(u => { %>
       <option value="<%= u._id %>" <%= filters.assigneeId === u._id.toString() ? 'selected' : '' %>><%= u.fullName %></option>
     <% }) %>
   </select>
-  <select name="sort" class="form-select filter-select" data-autosubmit>
+  <select name="sort" class="form-select filter-select" data-autosubmit aria-label="Sort">
     <option value="newest"   <%= filters.sort === 'newest' || !filters.sort ? 'selected' : '' %>>Newest first</option>
     <option value="due_asc"  <%= filters.sort === 'due_asc'  ? 'selected' : '' %>>Due date</option>
     <option value="priority" <%= filters.sort === 'priority' ? 'selected' : '' %>>Priority</option>
     <option value="status"   <%= filters.sort === 'status'   ? 'selected' : '' %>>Status</option>
+    <option value="ticket"   <%= filters.sort === 'ticket'   ? 'selected' : '' %>>Ticket number</option>
   </select>
   <button type="submit" class="btn btn--outline btn--sm">Search</button>
-  <% if (filters.search || filters.status || filters.priority || filters.assigneeId) { %>
+  <% if (filters.search || filters.status || filters.priority || filters.assigneeId || filters.type || filters.label) { %>
     <a href="/projects/<%= project._id %>/tasks" class="btn btn--ghost btn--sm">Clear</a>
   <% } %>
 </form>
@@ -62,12 +69,14 @@
     <div id="bulk-bar" class="bulk-bar" style="display:none;">
       <span id="bulk-count" class="bulk-count">0 tasks selected</span>
       <div class="bulk-actions">
-        <select name="statusValue" class="form-select form-select--sm bulk-select">
+        <select name="statusValue" class="form-select form-select--sm bulk-select" aria-label="New status" title="Review outcomes (approve, return, complete) are done per task">
           <option value="">— Status —</option>
-          <% Object.entries(statusLabels).filter(([k]) => k !== 'archived').forEach(([k, v]) => { %>
-            <option value="<%= k %>"><%= v %></option>
+          <% bulkStatuses.forEach(k => { %>
+            <option value="<%= k %>"><%= statusLabels[k] %></option>
           <% }) %>
         </select>
+        <label for="bulkNote" class="sr-only">Reason (needed for Blocked)</label>
+        <input type="text" id="bulkNote" name="note" class="form-input form-input--sm bulk-note" placeholder="Reason (for Blocked)" maxlength="500" />
         <button type="submit" name="action" value="status" class="btn btn--sm btn--outline bulk-btn">Set Status</button>
         <select name="priorityValue" class="form-select form-select--sm bulk-select">
           <option value="">— Priority —</option>
@@ -111,7 +120,7 @@
                 <tr class="task-row<%= isOverdue ? ' row--overdue' : '' %>">
                   <td style="padding-left:1rem;"><input type="checkbox" name="taskIds" value="<%= task._id %>" class="bulk-checkbox" /></td>
                   <td class="task-cell">
-                    <a href="/projects/<%= project._id %>/tasks/<%= task._id %>" class="task-link"><%= task.title %></a>
+                    <code class="ticket-chip"><%= task.ticket %></code> <a href="/projects/<%= project._id %>/tasks/<%= task._id %>" class="task-link"><%= task.title %></a>
                     <% if (task.isConfidential) { %><span class="badge badge--warning badge--xs">confidential</span><% } %>
                   </td>
                   <td>
@@ -208,7 +217,7 @@
             <% } else { %>
               <tr class="task-row<%= isOverdue ? ' row--overdue' : '' %>">
                 <td class="task-cell">
-                  <a href="/projects/<%= project._id %>/tasks/<%= task._id %>" class="task-link"><%= task.title %></a>
+                  <code class="ticket-chip"><%= task.ticket %></code> <a href="/projects/<%= project._id %>/tasks/<%= task._id %>" class="task-link"><%= task.title %></a>
                   <% if (task.isConfidential) { %><span class="badge badge--warning badge--xs">confidential</span><% } %>
                 </td>
                 <td>

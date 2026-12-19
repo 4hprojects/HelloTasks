@@ -51,11 +51,13 @@
         <% } %>
         <% col.tasks.forEach(task => { %>
           <% if (!task.visible) { %>
+            <div class="kanban-item">
             <div class="kanban-card kanban-card--locked">
               <span class="kanban-lock-icon">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" width="14" height="14" aria-hidden="true"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/></svg>
               </span>
               <span class="kanban-locked-label">Confidential</span>
+            </div>
             </div>
           <% } else { %>
             <%
@@ -63,10 +65,11 @@
               const checklistDone  = task.checklist ? task.checklist.filter(c => c.completed).length : 0;
               const isOverdue      = task.dueDate && new Date(task.dueDate) < new Date();
             %>
-            <a href="/projects/<%= project._id %>/tasks/<%= task._id %>" class="kanban-card" data-priority="<%= task.priority %>" data-task-id="<%= task._id %>" <%= canDrag ? 'draggable="true"' : '' %>>
+            <div class="kanban-item" data-task-id="<%= task._id %>" <%= canDrag && task.transitions.length ? 'draggable="true"' : '' %>>
+            <a href="/projects/<%= project._id %>/tasks/<%= task._id %>" class="kanban-card" data-priority="<%= task.priority %>" draggable="false">
               <div class="kanban-card-priority kanban-priority--<%= task.priority %>"></div>
               <div class="kanban-card-body">
-                <p class="kanban-card-title"><%= task.title %></p>
+                <p class="kanban-card-title"><span class="ticket-chip"><%= task.ticket %></span> <%= task.title %></p>
                 <div class="kanban-card-badges">
                   <% if (task.isConfidential) { %>
                     <span class="badge badge--warning badge--xs">confidential</span>
@@ -99,6 +102,17 @@
                 </div>
               </div>
             </a>
+            <% if (canDrag && task.transitions.length) { %>
+              <form method="POST" action="/projects/<%= project._id %>/tasks/<%= task._id %>/status" class="kanban-move">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <label class="sr-only" for="move-<%= task._id %>">Move <%= task.ticket %> to</label>
+                <select id="move-<%= task._id %>" name="newStatus" class="form-select form-select--xs">
+                  <% task.transitions.forEach(st => { %><option value="<%= st %>"><%= statusLabels[st] %></option><% }) %>
+                </select>
+                <button type="submit" class="btn btn--ghost btn--xs">Move</button>
+              </form>
+            <% } %>
+            </div>
           <% } %>
         <% }) %>
       </div>
@@ -120,7 +134,7 @@
   let srcCol  = null;
 
   function syncEmpty(colBody) {
-    const hasCards = colBody.querySelector('.kanban-card:not(.is-dragging)');
+    const hasCards = colBody.querySelector('.kanban-item:not(.is-dragging)');
     const empty = colBody.querySelector('.kanban-empty');
     if (empty) empty.style.display = hasCards ? 'none' : '';
   }
@@ -133,7 +147,7 @@
     setTimeout(() => el.remove(), 3500);
   }
 
-  document.querySelectorAll('.kanban-card[draggable="true"]').forEach(card => {
+  document.querySelectorAll('.kanban-item[draggable="true"]').forEach(card => {
     card.addEventListener('dragstart', e => {
       dragSrc = card;
       srcCol  = card.closest('.kanban-col-body');
@@ -164,6 +178,12 @@
       const colKey    = col.closest('.kanban-col').dataset.colKey;
       const newStatus = COL_STATUS[colKey];
       if (!newStatus) return;
+      // Blocking needs a reason (same rule as the task page).
+      let note = '';
+      if (newStatus === 'blocked') {
+        note = window.prompt('Why is this task blocked?') || '';
+        if (!note.trim()) { showToast('Blocking needs a reason.'); return; }
+      }
 
       const prevCol = srcCol;
       col.appendChild(dragSrc);
@@ -174,9 +194,14 @@
         const resp = await fetch(`/projects/${projectId}/tasks/${taskId}/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
-          body: new URLSearchParams({ newStatus, _csrf: csrf })
+          body: new URLSearchParams({ newStatus, note, _csrf: csrf })
         });
         const data = await resp.json();
+        if (data.ok && data.status && data.status !== newStatus) {
+          // e.g. QA approval completes the task: reload to show the real column.
+          window.location.reload();
+          return;
+        }
         if (!data.ok) {
           prevCol.appendChild(dragSrc);
           syncEmpty(prevCol);

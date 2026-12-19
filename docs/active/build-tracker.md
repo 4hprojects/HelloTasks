@@ -2,7 +2,7 @@
 
 **Brief Approved:** 2026-06-16
 **Build Started:** 2026-06-16
-**Current Phase:** MVP Complete — All features built and pushed 2026-06-18
+**Current Phase:** Deploy readiness complete in code (Phases 11–14, 2026-12-05). Next: the manual HelloDeploy steps in `docs/reference/hellodeploy-deployment.md`.
 
 ---
 
@@ -29,6 +29,11 @@
 | 8 | First Run Verification | Done | 2026-06-16 | 2026-06-16 |
 | 9 | UI Polish | Done | 2026-06-17 | 2026-06-18 |
 | 10 | Feature Completion | Done | 2026-06-18 | 2026-06-18 |
+| 11 | Reliability (P2) | Done | 2026-12-05 | 2026-12-05 |
+| 12 | Local Deploy Verification | Done | 2026-12-05 | 2026-12-05 |
+| 13 | Supabase Bucket Private | Blocked | 2026-12-05 | |
+| 14 | Docs and Cleanup (P3) | Done | 2026-12-05 | 2026-12-05 |
+| 15 | HelloTasks Upgrade (audit + roadmap phases 0–10) | Done (not deployed) | 2026-12-19 | 2026-12-20 |
 
 ---
 
@@ -268,12 +273,69 @@ Post-UI-polish work completing all MVP-scoped features.
 
 ---
 
+## Phase 11: Reliability (P2)
+
+**Status:** Done | **Started:** 2026-12-05 | **Completed:** 2026-12-05
+
+Context: HelloDeploy deploy blockers and security fixes (P0/P1) landed in `831348d` on 2026-11-27. See `docs/active/hellodeploy-readiness.md`.
+
+- [x] `GET /healthz` (`routes/healthRoutes.js`). Returns 200 only while MongoDB is connected.
+- [x] Await the MongoDB connection before listening. The session store reuses the Mongoose client.
+- [x] Graceful shutdown on SIGTERM/SIGINT (`utils/shutdown.js`)
+- [x] Cron jobs in UTC with a once-per-day MongoDB lock (`utils/jobLock.js`, `models/JobRun.js`)
+- [x] Tests: `tests/reliabilityP2.test.js` (health, lock, UTC window, shutdown, role checks)
+
+## Phase 12: Local Deploy Verification
+
+**Status:** Done | **Started:** 2026-12-05 | **Completed:** 2026-12-05
+
+- [x] `npm test`: 44/44 pass on Node 22.23.1
+- [x] `npm run test:browser`: 14/14 pass
+- [x] `npm audit --omit=dev`: 0 vulnerabilities
+- [x] Live checks: `/healthz` returns 200; no redirect loop; CF http returns a 301; the session cookie is `Secure` behind the proxy; an unknown route returns 404; SIGTERM ends with a clean exit
+
+## Phase 13: Supabase Bucket Private
+
+**Status:** Blocked | **Started:** 2026-12-05
+
+- [ ] Set the `attachments` bucket to private
+- Blocked: the project host in `SUPABASE_URL` does not resolve (NXDOMAIN). The project looks deleted or long paused. The Supabase connector cannot see this project either. The user must restore or recreate it (see `docs/reference/hellodeploy-deployment.md`, manual step 1).
+
+## Phase 14: Docs and Cleanup (P3)
+
+**Status:** Done | **Started:** 2026-12-05 | **Completed:** 2026-12-05
+
+- [x] `docs/reference/hellodeploy-deployment.md` (settings, env vars, remaining manual steps)
+- [x] Render guide and the setup checklists moved to `docs/archive/`
+- [x] README, CLAUDE.md, decisions and reference docs now name HelloDeploy
+- [x] `scripts/migrate-roles.js`: env var fixed, limited to HelloTasks records, `--dry-run` added
+- [x] `taskController.js` split into create/read/update/delete, workflow and list controllers
+- [ ] Remove the legacy role aliases. Deferred until the migration has run in production.
+
+## Phase 15: HelloTasks Upgrade
+
+**Status:** Done, not deployed | **Started:** 2026-12-19 | **Completed:** 2026-12-20
+
+Plan and living records: `docs/active/hellotasks-upgrade/` (start with `UPDATE-TRACKING.md`).
+
+- [x] Phase 0 audit: 21 findings (F-01–F-21), 50 feature specs reconciled
+- [x] Security: central access policy, QA bypass fixes, invite-only default, suspended-user sign-out, dependency advisories fixed
+- [x] Tasks: ticket IDs (`KEY-n`), types, labels, criteria, subtasks, dependencies, milestones, evidence, restore
+- [x] QA: one transition service, independent review, audited admin override, reopen
+- [x] Planning and reports: My Tasks sections, portfolio, workload, notification preferences, daily digest, scoped weekly report, CSV/MD/JSON export
+- [x] Agent work: Markdown plan import/export, token API, checkpoints, GitHub and Hello intake webhooks (flags off)
+- [x] Tests: `npm test` 113/113, Playwright QR + app smoke, `npm audit --omit=dev` 0
+- [ ] Commit, PR, deploy, production migrations: owner actions OA-002, OA-003, OA-006, OA-008, OA-009
+
+---
+
 ## Agent Build Summary
 
 ```
 MVP Status: Complete
-All phases 0–10 done as of 2026-06-18
-Next step: Deploy to Render, configure Cloudflare DNS
-How to Test: npm run dev → http://localhost:3000
+All phases 0–10 done as of 2026-06-18; deploy-readiness phases 11, 12 and 14 done 2026-12-05 (13 blocked)
+Phase 15 (upgrade) done 2026-12-20 on branch ht-upgrade, not deployed
+Next step: owner actions in docs/active/hellotasks-upgrade/OWNER-ACTIONS.md (OA-006, OA-008, OA-009, then OA-002, OA-003); restore Supabase (OA-001)
+How to Test: npm run dev → http://localhost:3000; npm test; npm run test:browser (Node 22)
 Seed first admin: npm run seed (requires SEED_ADMIN_EMAIL + SEED_ADMIN_PASSWORD in .env)
 ```

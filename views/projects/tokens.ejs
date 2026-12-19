@@ -1,0 +1,70 @@
+<div class="page-header">
+  <div>
+    <a href="/projects/<%= project._id %>" class="back-link">← <%= project.name %></a>
+    <h1 class="page-title">API tokens</h1>
+    <p class="page-desc">Tokens let an agent or service work on this project's tasks through <code>/api/v1</code>. A token can move work forward and attach evidence, but it can never approve work or see confidential tasks.</p>
+  </div>
+</div>
+
+<% if (newToken) { %>
+  <div class="alert alert--warning" role="alert">
+    <p><strong>Copy the token for "<%= newToken.name %>" now.</strong> It is shown only once. Store it in the agent's secret store, never in a repository or a task.</p>
+    <p><code class="token-value"><%= newToken.value %></code></p>
+  </div>
+<% } %>
+
+<form method="POST" action="/projects/<%= project._id %>/tokens" class="panel">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <div class="panel-header"><h3 class="panel-title">New token</h3></div>
+  <div class="panel-body form-stack">
+    <div class="form-group">
+      <label for="tokenName" class="form-label">Name</label>
+      <input type="text" id="tokenName" name="name" class="form-input" maxlength="60" required placeholder="claude-code-laptop" />
+    </div>
+    <fieldset class="form-group">
+      <legend class="form-label">Scopes</legend>
+      <% scopes.forEach(s => { %>
+        <label class="form-checkbox-label"><input type="checkbox" name="scopes" value="<%= s %>" <%= s === 'tasks:read' ? 'checked' : '' %> /> <span><code><%= s %></code></span></label>
+      <% }) %>
+    </fieldset>
+    <div class="form-group">
+      <label for="tokenDays" class="form-label">Expires after (days, max <%= maxDays %>)</label>
+      <input type="number" id="tokenDays" name="days" class="form-input" min="1" max="<%= maxDays %>" value="30" />
+    </div>
+    <div><button type="submit" class="btn btn--primary">Create token</button></div>
+  </div>
+</form>
+
+<div class="panel mt-sm">
+  <div class="panel-body no-padding table-scroll">
+    <% if (!tokens.length) { %>
+      <p class="empty-state">No tokens yet.</p>
+    <% } else { %>
+    <table class="data-table">
+      <caption class="sr-only">API tokens</caption>
+      <thead><tr><th scope="col">Name</th><th scope="col">Prefix</th><th scope="col">Scopes</th><th scope="col">Created by</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col">State</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        <% tokens.forEach(t => { const expired = new Date(t.expiresAt) < new Date(); %>
+          <tr>
+            <td><%= t.name %></td>
+            <td><code><%= t.prefix %>…</code></td>
+            <td><%= t.scopes.join(', ') %></td>
+            <td><%= t.createdBy ? t.createdBy.fullName : '—' %></td>
+            <td><%= new Date(t.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) %></td>
+            <td><%= t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleString('en-US', { timeZone: 'Asia/Manila' }) : 'never' %></td>
+            <td><span class="badge badge--<%= t.revokedAt ? 'danger' : expired ? 'neutral' : 'success' %>"><%= t.revokedAt ? 'revoked' : expired ? 'expired' : 'active' %></span></td>
+            <td>
+              <% if (!t.revokedAt && !expired) { %>
+                <form method="POST" action="/projects/<%= project._id %>/tokens/<%= t._id %>/revoke" data-confirm="Revoke this token? Agents using it stop working immediately.">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <button type="submit" class="btn btn--ghost btn--sm">Revoke</button>
+                </form>
+              <% } %>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+    <% } %>
+  </div>
+</div>

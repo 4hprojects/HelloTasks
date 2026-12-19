@@ -14,7 +14,11 @@ Before writing any code, read the following files in order:
 4. `docs/reference/implementation-guide.md`
 5. `docs/active/decisions.md`
 6. `docs/active/build-tracker.md`
-7. `docs/active/user-setup-checklist.md`
+7. `docs/reference/hellodeploy-deployment.md`
+
+## Upgrade Package
+
+The December 2026 upgrade plan lives in `docs/active/hellotasks-upgrade/` (entry point: its `CLAUDE.md`). Resume from its `UPDATE-TRACKING.md`. Keep `DECISION-LOG.md`, `OWNER-ACTIONS.md` and `UPDATE-TRACKING.md` there up to date.
 
 ## Build Flow
 
@@ -38,7 +42,7 @@ Use:
 - Supabase Storage for files
 - Supabase for selected relational support only
 - Resend for emails
-- Render for hosting
+- HelloDeploy for hosting (previously Render; see `docs/reference/hellodeploy-deployment.md`)
 - Cloudflare for DNS and security
 
 ## Do Not Use

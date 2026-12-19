@@ -16,14 +16,35 @@
  *     developer    → member
  *
  * Safe to run multiple times — uses $set only on matched documents.
+ *
+ * Only HelloTasks records are touched. The database is shared with HelloDeploy,
+ * so every filter adds the same ownership markers as models/plugins/ownRecordsOnly.js
+ * (users need `fullName`, projects need `createdBy`).
+ *
+ * Dry run (counts matches, writes nothing):
+ *   node scripts/migrate-roles.js --dry-run
  */
 
 require('dotenv').config();
 const mongoose = require('mongoose');
 
+const DRY_RUN = process.argv.includes('--dry-run');
+const OWN_USER = { fullName: { $exists: true } };
+const OWN_PROJECT = { createdBy: { $exists: true } };
+
+async function apply(collection, label, filter, update, options) {
+  if (DRY_RUN) {
+    const count = await collection.countDocuments(filter);
+    console.log(`[dry run] ${label} — filter ${JSON.stringify(filter)}: ${count} would be updated`);
+    return;
+  }
+  const result = await collection.updateMany(filter, update, options);
+  console.log(`${label} — filter ${JSON.stringify(filter)}: ${result.modifiedCount} updated`);
+}
+
 async function run() {
-  await mongoose.connect(process.env.MONGODB_URI);
-  console.log('Connected to MongoDB.');
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log(`Connected to MongoDB.${DRY_RUN ? ' Dry run: no changes will be written.' : ''}`);
 
   const db = mongoose.connection.db;
   const users    = db.collection('users');
@@ -51,8 +72,7 @@ async function run() {
   ];
 
   for (const { filter, update } of userMigrations) {
-    const result = await users.updateMany(filter, update);
-    console.log(`Users — filter ${JSON.stringify(filter)}: ${result.modifiedCount} updated`);
+    await apply(users, 'Users', { ...filter, ...OWN_USER }, update);
   }
 
   // ── Project members ──────────────────────────────────────────
@@ -70,11 +90,10 @@ async function run() {
   ];
 
   for (const { filter, update, options } of projectMigrations) {
-    const result = await projects.updateMany(filter, update, options);
-    console.log(`Projects — filter ${JSON.stringify(filter)}: ${result.modifiedCount} updated`);
+    await apply(projects, 'Projects', { ...filter, ...OWN_PROJECT }, update, options);
   }
 
-  console.log('Migration complete.');
+  console.log(DRY_RUN ? 'Dry run complete.' : 'Migration complete.');
   await mongoose.disconnect();
 }
 
