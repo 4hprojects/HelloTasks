@@ -8,7 +8,7 @@ Plan revision HT-PLAN-2026-12-19-v1. Last checkpoint 2026-12-20.
 |---|---|
 | Repository | `4hprojects/HelloTasks` |
 | Base | `main` at `831348d`, with uncommitted earlier P2/P3 work in the tree (kept) |
-| Work branch | `ht-upgrade`. **Nothing committed** (OA-006). |
+| Work branch | `ht-upgrade`, pushed. Commit `0975cf8`; PR #1 to `main` open (OA-006 done 2026-12-20). |
 | Runtime | Node 22.23.1 via nvm (`source ~/.nvm/nvm.sh && nvm use 22`). Machine default 20.20.2 is too old. |
 | Test databases | `mongodb-memory-server` (tests), throwaway `mongo:7.0` Docker container (rehearsal). No shared or production database was used. |
 | Owner scope | Autonomous within `01-AGENT-INSTRUCTIONS.md`. No deploy, no production data, no external accounts. |
@@ -52,7 +52,7 @@ Test files added: `tests/accessP1`, `tasksP2`, `workflowP3`, `notifyP5`, `apiP6`
 
 ## Open owner actions
 
-OA-001 Supabase restore, OA-002 registration setting, OA-003 production migrations, OA-006 commit/PR, OA-008 Node 22 on host, OA-009 deploy approval. Optional: OA-004 GitHub, OA-005 API, OA-007 Hello intake. Details: `OWNER-ACTIONS.md`.
+OA-001 Supabase restore, OA-002 registration setting, OA-003 production migrations, OA-008 Node 22 on host, OA-009 deploy approval. Optional: OA-004 GitHub, OA-005 API, OA-007 Hello intake. Details: `OWNER-ACTIONS.md`.
 
 ## Maintenance cadence (Phase 10)
 
@@ -67,7 +67,7 @@ OA-001 Supabase restore, OA-002 registration setting, OA-003 production migratio
 
 - Verified: all Phase 0–10 tasks listed above, except the items marked DEFERRED, BLOCKED or gated by an owner.
 - Blocked: Supabase live storage check (OA-001).
-- Not done by design: commit, push, deploy, production migrations (OA-003, OA-006, OA-009).
+- Not done by design: merge, deploy, production migrations (OA-003, OA-009). Committed and pushed with owner approval (OA-006, PR #1).
 - Remaining risk: mongoose 8→9 is a major upgrade. It passed every test here, but run the production smoke checklist right after deploy. Integrations were tested with mocks only.
-- Next exact step for the owner: review the branch diff, then OA-006 → OA-008 → OA-009 → OA-002 → OA-003.
+- Next exact step for the owner: review and merge PR #1, then OA-008 → OA-009 → OA-002 → OA-003.
 - Next exact step for a later agent session: `git status`, check for drift against this checkpoint, `nvm use 22 && npm ci && npm test`, then pick up follow-ups HT-FU-001… in `HELLOTASKS_ACTION_PLAN.md`.
