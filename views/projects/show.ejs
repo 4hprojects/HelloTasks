@@ -47,10 +47,12 @@
           <button type="submit" class="btn btn--ghost btn--sm">Archive</button>
         </form>
       <% } %>
-      <form method="POST" action="/projects/<%= project._id %>/delete" data-confirm="Delete this project? This cannot be undone.">
+      <% if (user && (user.systemRole === 'system_admin' || ['super_admin','system_admin'].includes(user.globalRole))) { %>
+      <form method="POST" action="/projects/<%= project._id %>/delete" data-confirm="Permanently delete this project and all its tasks? This cannot be undone. Archive keeps the history.">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
         <button type="submit" class="btn btn--danger btn--sm">Delete</button>
       </form>
+      <% } %>
     <% } %>
   </div>
 </div>
@@ -220,6 +222,13 @@
           <a href="/projects/<%= project._id %>/kanban" class="btn btn--sm btn--primary">Kanban</a>
         </div>
       </div>
+      <div class="panel-body panel-body--links">
+        <a href="/projects/<%= project._id %>/workload" class="subtle-link">Workload</a>
+        <a href="/projects/<%= project._id %>/tasks/export.csv" class="subtle-link">Export CSV</a>
+        <a href="/projects/<%= project._id %>/tasks/export.md" class="subtle-link">Export Markdown plan</a>
+        <% if (features.planImport && canManage) { %><a href="/projects/<%= project._id %>/tasks/import" class="subtle-link">Import Markdown plan</a><% } %>
+        <% if (features.api && canManage) { %><a href="/projects/<%= project._id %>/tokens" class="subtle-link">API tokens</a><% } %>
+      </div>
       <div class="panel-body">
         <% if (taskStats.total > 0) { %>
           <div class="task-progress-bar-wrap">
@@ -251,6 +260,51 @@
       </div>
     </div>
 
+    <!-- Milestones panel -->
+    <div class="panel" id="milestones">
+      <div class="panel-header">
+        <h3 class="panel-title">Milestones <span class="panel-title-count"><%= milestones.length %></span></h3>
+      </div>
+      <div class="panel-body">
+        <% if (!milestones.length) { %>
+          <p class="empty-state">No milestones yet.<% if (canManage) { %> Add one below to group tasks by goal and date.<% } %></p>
+        <% } else { %>
+          <ul class="milestone-list">
+            <% milestones.forEach(m => { const pct = m.total ? Math.round(m.done / m.total * 100) : 0; %>
+              <li class="milestone-item<%= m.status === 'closed' ? ' milestone-item--closed' : '' %>">
+                <div class="milestone-head">
+                  <strong><%= m.name %></strong>
+                  <span class="text-secondary text-sm">
+                    <%= m.dueDate ? 'Due ' + new Date(m.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : 'No date' %>
+                    · <%= m.done %>/<%= m.total %> done<%= m.status === 'closed' ? ' · closed' : '' %>
+                  </span>
+                </div>
+                <div class="task-progress-bar-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= pct %>" aria-label="<%= m.name %> progress">
+                  <div class="task-progress-bar-fill" style="width:<%= pct %>%;"></div>
+                </div>
+                <% if (canManage) { %>
+                  <form method="POST" action="/projects/<%= project._id %>/milestones/<%= m._id %>/<%= m.status === 'open' ? 'close' : 'reopen' %>" class="inline-form">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                    <button type="submit" class="btn btn--ghost btn--xs"><%= m.status === 'open' ? 'Close' : 'Reopen' %></button>
+                  </form>
+                <% } %>
+              </li>
+            <% }) %>
+          </ul>
+        <% } %>
+        <% if (canManage) { %>
+          <form method="POST" action="/projects/<%= project._id %>/milestones" class="milestone-form">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <label for="milestoneName" class="sr-only">Milestone name</label>
+            <input type="text" id="milestoneName" name="name" class="form-input" placeholder="Milestone name" maxlength="120" required />
+            <label for="milestoneDue" class="sr-only">Due date</label>
+            <input type="date" id="milestoneDue" name="dueDate" class="form-input" />
+            <button type="submit" class="btn btn--outline btn--sm">Add milestone</button>
+          </form>
+        <% } %>
+      </div>
+    </div>
+
     <!-- Project details panel -->
     <div class="panel">
       <div class="panel-header"><h3 class="panel-title">Project Details</h3></div>
@@ -258,6 +312,9 @@
         <dl class="detail-list">
           <dt>Status</dt>
           <dd><span class="badge badge--<%= statusBadge %>"><%= statusLabel %></span></dd>
+          <dt>Ticket prefix</dt><dd><code><%= project.key || 'set on first task' %></code></dd>
+          <% if (project.githubRepo) { %><dt>GitHub</dt><dd><code><%= project.githubRepo %></code></dd><% } %>
+          <% if (project.intakeSources && project.intakeSources.length) { %><dt>Intake sources</dt><dd><%= project.intakeSources.join(', ') %></dd><% } %>
           <% if (project.createdBy) { %>
             <dt>Created by</dt><dd><%= project.createdBy.fullName %></dd>
           <% } %>

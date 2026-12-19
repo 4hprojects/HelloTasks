@@ -7,6 +7,12 @@
     </div>
   </div>
 
+  <% if (typeof registrationOpen !== 'undefined' && !registrationOpen) { %>
+  <div class="alert alert--info" role="status">
+    HelloTasks is invite-only. Ask a project manager or administrator to invite you by email.
+  </div>
+  <% } %>
+
   <form method="POST" action="/register" class="auth-form" novalidate>
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
     <div class="form-row">

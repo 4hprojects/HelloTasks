@@ -14,7 +14,7 @@
 - connect-mongo
 - Supabase Storage
 - Resend
-- Render
+- HelloDeploy (hosting; previously Render)
 - Cloudflare
 
 ## Folder Structure

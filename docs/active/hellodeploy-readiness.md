@@ -45,7 +45,7 @@ Read from `../HelloDeploy/apps/worker/src/deployment/` and `docs/USER_GUIDE.md`.
 
 ## 3. P0 — Deploy blockers (fix before first deploy)
 
-> **Status 2026-11-27: P0-1 to P0-6 fixed (uncommitted).** Summary of the fixes:
+> **Status 2026-11-27: P0-1 to P0-6 fixed (committed in `831348d`).** Summary of the fixes:
 > - P0-1/P0-2: `app.set('trust proxy', TRUST_PROXY || 2)` and new `middleware/forwardedProto.js`. It copies Cloudflare's `CF-Visitor` scheme into `X-Forwarded-Proto` and redirects to HTTPS only when Cloudflare reports `http`. The old app-level redirect is removed. Health checks (no CF header) are never redirected.
 > - P0-3: `utils/asyncHandler.js` wraps every async route handler. New `middleware/errorHandler.js` maps `CastError`/`BSONError` to 404 and multer errors to a flash message. An `unhandledRejection` logger acts as a safety net.
 > - P0-4: `npm audit fix` and `sharp@0.35.5`. Production dependencies: 0 vulnerabilities. Two moderate issues remain in the dev-only `nodemon` chain.
@@ -95,7 +95,7 @@ Read from `../HelloDeploy/apps/worker/src/deployment/` and `docs/USER_GUIDE.md`.
 
 ## 4. P1 — Security fixes (before real users)
 
-> **Status 2026-11-27: P1-1 to P1-14 fixed (uncommitted).** Tests: `tests/securityP1.test.js`.
+> **Status 2026-11-27: P1-1 to P1-14 fixed (committed in `831348d`).** Tests: `tests/securityP1.test.js`.
 > - XSS: new `utils/escapeHtml.js` (`escapeHtml`, `jsonForScript`, exposed to views). My Tasks, the mention data, the mention dropdown (now DOM-built) and comment @mention rendering are escaped. Comment rendering was a third XSS sink, found during the fix.
 > - CSP: nonce-based `script-src` (no `unsafe-inline` for scripts). All 10 inline scripts carry `nonce="<%= cspNonce %>"`. All 29 inline `on*` handlers were replaced with `data-autosubmit`, `data-dismiss-parent` and `data-action` attributes, handled by delegated listeners in `public/js/main.js`. `style-src` still allows `'unsafe-inline'` (54 style attributes).
 > - Confidential tasks: `requireTaskVisible` runs on every task sub-route, and `requireNotViewer` runs on create, duplicate, comment and upload. `Task.isVisibleTo` now uses `isSystemAdmin`.
@@ -145,6 +145,14 @@ Also fixed: QR Creator logo errors were wiped 400 ms after removing a logo, beca
 
 ## 5. P2 — Reliability and operations
 
+> **Status 2026-12-05: P2 done.** Tests: `tests/reliabilityP2.test.js` (13 tests). 44 unit tests and 14 browser tests pass on Node 22.
+> - `routes/healthRoutes.js`: `GET /healthz`. It is mounted before morgan and the session middleware.
+> - `server.js` awaits `connectDB()` before `app.listen` and before starting the cron jobs. `MongoStore` uses `clientPromise` from the Mongoose connection, so there is one pool.
+> - `utils/shutdown.js`: SIGTERM/SIGINT stop the cron jobs, close the server, then disconnect Mongoose. It forces exit after 10 seconds.
+> - `utils/jobLock.js` + `models/JobRun.js`: one run per job per UTC day. Both jobs are scheduled with `timezone: 'UTC'`. The due-date window is the next UTC day (`tomorrowUtcRange`).
+> - Verified live: `/healthz` returns 200; there is no redirect loop with `X-Forwarded-Proto: http`; `CF-Visitor` http returns a 301; the session cookie is `Secure` behind the proxy; SIGTERM ends with "Clean exit".
+> - Not done: a supertest suite against a real database for login and role flows. Role checks are unit-tested (`checkRole`, `can`, `isSystemAdmin`). Proxy, confidential-task and bad-ObjectId behaviour are covered by the P0/P1 tests.
+
 - **Health endpoint.** Add `GET /healthz` that returns 200 only when `mongoose.connection.readyState === 1`. Set it as the HelloDeploy health check path.
 - **Graceful shutdown.** Handle `SIGTERM`: stop cron tasks, close the HTTP server, then disconnect Mongoose. HelloDeploy stops old containers during rollout.
 - **Start order.** `connectDB()` is not awaited. The app accepts requests before Mongo is ready, and `MongoStore` opens a second connection. Await the connection before `app.listen`, and pass `client: mongoose.connection.getClient()` to `MongoStore`.
@@ -158,6 +166,12 @@ Also fixed: QR Creator logo errors were wiped 400 ms after removing a logo, beca
 ---
 
 ## 6. P3 — Cleanup and docs
+
+> **Status 2026-12-05: P3 done, except removing the role aliases (deliberately deferred).**
+> - New `docs/reference/hellodeploy-deployment.md`, the single list of the remaining manual steps. The Render guide and the two setup checklists are moved to `docs/archive/`. README, CLAUDE.md, decisions and the reference docs now name HelloDeploy.
+> - `scripts/migrate-roles.js`: read `MONGODB_URI` (wrong name), now reads `MONGO_URI`. It now only touches HelloTasks records, and has `--dry-run`. The dry run found 2 `super_admin` users, 2 users without `systemRole`, and 5 projects with legacy member roles. The aliases stay until the migration has run in production.
+> - `taskController.js` was split into `taskController.js`, `taskWorkflowController.js` and `taskListController.js`. No behaviour changed.
+> - **New blocker found:** the Supabase project host in `SUPABASE_URL` does not resolve (NXDOMAIN). See the deployment doc, manual step 1.
 
 - `README.md`, `CLAUDE.md` and `docs/reference/render-deployment.md` still name **Render** as the host. Update them to HelloDeploy and add a `docs/reference/hellodeploy-deployment.md`.
 - `docs/active/user-setup-checklist.md` and `service-setup-tracker.md` show every item unchecked, although the services exist. Reconcile them or archive them.
@@ -178,7 +192,7 @@ Use these settings when creating the project on HelloDeploy.
 | Build command | none |
 | Start command | `node server.js` |
 | Application port | `3000` |
-| Health check path | `/healthz` (after P2 is done; use `/login` until then) |
+| Health check path | `/healthz` |
 | Deployment mode | Manual or approval-gated for the first releases |
 | Custom domain | `hellotasks.online` (1 allowed on the free tier, DNS verification required) |
 
@@ -204,10 +218,10 @@ Cloudflare: proxied DNS record to the HelloDeploy server, SSL mode **Full**, "Al
 ## 8. Deploy checklist
 
 1. [x] Fix P0-1 to P0-6. Run `npm audit --omit=dev` and confirm 0 critical / 0 high.
-2. [ ] Fix P1-1 to P1-14.
-3. [ ] Add `/healthz` and graceful shutdown (P2).
-4. [ ] Run `npm test` and `npm run test:browser` on Node 22.
-5. [ ] Smoke test locally behind a proxy: `curl -H 'X-Forwarded-Proto: http'` must not loop, and the login cookie must be set.
+2. [x] Fix P1-1 to P1-14.
+3. [x] Add `/healthz` and graceful shutdown (P2).
+4. [x] Run `npm test` and `npm run test:browser` on Node 22.
+5. [x] Smoke test locally behind a proxy: `curl -H 'X-Forwarded-Proto: http'` must not loop, and the login cookie must be set.
 6. [ ] Create the HelloDeploy project with the settings in section 7. Run detection and review warnings.
 7. [ ] Add the environment variables. Allow the server IP in MongoDB Atlas.
 8. [ ] Deploy to the platform subdomain first (`<slug>.hellodeploy.online`).
@@ -215,4 +229,6 @@ Cloudflare: proxied DNS record to the HelloDeploy server, SSL mode **Full**, "Al
 10. [ ] Add the custom domain `hellotasks.online`, verify DNS, and repeat the login and upload checks.
 11. [ ] Watch container memory during an image upload. It must stay under 256 MB.
 12. [ ] Confirm that rollback to the previous release works.
-13. [ ] Update the README and deployment docs (P3).
+13. [x] Update the README and deployment docs (P3).
+
+Steps 6–12 and the manual steps are tracked in `docs/reference/hellodeploy-deployment.md`.

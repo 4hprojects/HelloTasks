@@ -1,81 +1,36 @@
+/**
+ * Task create, read, update, duplicate, archive/restore, delete, checklist,
+ * evidence and pin handlers.
+ * Status changes live in taskWorkflowController.js; list views in taskListController.js.
+ */
+const mongoose = require('mongoose');
 const { escapeHtml: esc } = require('../utils/escapeHtml');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const Comment = require('../models/Comment');
 const FileRecord = require('../models/FileRecord');
 const Notification = require('../models/Notification');
-const Project = require('../models/Project');
+const Milestone = require('../models/Milestone');
+const AgentCheckpoint = require('../models/AgentCheckpoint');
 const supabase = require('../config/supabase');
 const { formatSize } = require('./fileController');
-const { notify, notifyMany } = require('../utils/notify');
-const { sendEmail } = require('../services/emailService');
 const { taskEmail: taskEmailHtml } = require('../services/emailTemplates');
-const { isSystemAdmin, MANAGER_ROLES, ELEVATED_ROLES } = require('../utils/roles');
 const { audit } = require('../utils/audit');
+const { deliver } = require('../services/notificationService');
+const { isSystemAdmin } = require('../utils/roles');
+const policy = require('../services/taskPolicy');
+const workflow = require('../services/taskWorkflow');
+const { ensureProjectKey, allocateTicketNumber, formatTicket } = require('../services/ticketService');
 
-async function sendTaskEmail(to, subject, html) {
-  try { await sendEmail(to, subject, html); }
-  catch (err) { console.error('Task email failed:', err.message); }
-}
-
-// Status transitions per project role (canonical + legacy aliases)
-const _managerTransitions = {
-  draft: ['assigned', 'in_progress', 'blocked'],
-  assigned: ['in_progress', 'draft', 'blocked'],
-  in_progress: ['ready_for_review', 'assigned', 'blocked'],
-  ready_for_review: ['returned_for_refinement', 'approved', 'blocked'],
-  returned_for_refinement: ['in_progress', 'ready_for_review'],
-  approved: ['completed'],
-  completed: [],
-  blocked: ['in_progress', 'assigned'],
-  archived: []
-};
-const _memberTransitions = {
-  draft: ['in_progress'],
-  assigned: ['in_progress'],
-  in_progress: ['ready_for_review', 'blocked'],
-  ready_for_review: [],
-  returned_for_refinement: ['in_progress', 'ready_for_review'],
-  approved: [],
-  completed: [],
-  blocked: ['in_progress'],
-  archived: []
-};
-const TRANSITIONS = {
-  // Canonical
-  system_admin:    _managerTransitions,
-  owner:           _managerTransitions,
-  manager:         _managerTransitions,
-  quality_manager: {
-    draft: [], assigned: [], in_progress: [],
-    ready_for_review: ['returned_for_refinement', 'approved'],
-    returned_for_refinement: [], approved: [], completed: [], blocked: [], archived: []
-  },
-  member:  _memberTransitions,
-  viewer:  { draft: [], assigned: [], in_progress: [], ready_for_review: [], returned_for_refinement: [], approved: [], completed: [], blocked: [], archived: [] },
-  // Legacy aliases
-  super_admin:  _managerTransitions,
-  project_lead: _managerTransitions,
-  developer:    _memberTransitions,
-};
-
-const STATUS_LABELS = {
-  draft: 'Draft',
-  assigned: 'Assigned',
-  in_progress: 'In Progress',
-  ready_for_review: 'Ready for Review',
-  returned_for_refinement: 'Returned for Refinement',
-  approved: 'Approved',
-  completed: 'Completed',
-  blocked: 'Blocked',
-  archived: 'Archived'
-};
-
+const { STATUS_LABELS, getAvailableTransitions } = workflow;
+const { TASK_TYPES, EVIDENCE_KINDS } = Task;
 const FILE_URL_TTL_SECONDS = 60 * 60;
-
-function getAvailableTransitions(projectRole, currentStatus) {
-  return (TRANSITIONS[projectRole] || {})[currentStatus] || [];
-}
+const MAX_CRITERIA = 30;
+const MAX_LABELS = 10;
+const MAX_EVIDENCE = 50;
+const MAX_DEPENDENCIES = 20;
+const isId = v => mongoose.isValidObjectId(v);
+const taskUrl = (project, task) => `/projects/${project._id}/tasks/${task._id}`;
 
 function validateExternalUrl(url) {
   if (!url) return true;
@@ -87,114 +42,237 @@ function validateExternalUrl(url) {
   }
 }
 
-async function getAssignableUsers(project) {
+function parseLabels(text) {
+  const out = [];
+  for (const raw of String(text || '').split(',')) {
+    const l = raw.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_.]/g, '').slice(0, 40);
+    if (l && !out.includes(l)) out.push(l);
+  }
+  return out.slice(0, MAX_LABELS);
+}
+
+function parseCriteria(text) {
+  return String(text || '').split(/\r?\n/)
+    .map(l => l.replace(/^\s*[-*]\s*/, '').trim().slice(0, 500))
+    .filter(Boolean)
+    .slice(0, MAX_CRITERIA);
+}
+
+function asArray(v) {
+  if (v === undefined || v === null || v === '') return [];
+  return Array.isArray(v) ? v : [v];
+}
+
+function parseChecklist(checklistItems) {
+  return asArray(checklistItems).map(i => String(i).trim()).filter(Boolean).map(item => ({ item }));
+}
+
+/**
+ * Validate parent and dependencies: same project, not self, one level of
+ * subtasks, no dependency cycles. Returns { errors, parent, dependsOn }.
+ */
+async function validateRelations(project, taskId, parentId, dependsOnIds) {
+  const errors = [];
+  let parent = null;
+  if (parentId) {
+    if (!isId(parentId) || (taskId && String(parentId) === String(taskId))) {
+      errors.push('Invalid parent task.');
+    } else {
+      const p = await Task.findOne({ _id: parentId, project: project._id }).select('parent').lean();
+      if (!p) errors.push('Parent task must be in this project.');
+      else if (p.parent) errors.push('Subtasks cannot have their own subtasks (one level only).');
+      else if (taskId && await Task.exists({ parent: taskId })) errors.push('A task with subtasks cannot become a subtask.');
+      else parent = p._id;
+    }
+  }
+
+  const ids = [...new Set(asArray(dependsOnIds).map(String))].filter(isId).slice(0, MAX_DEPENDENCIES);
+  if (taskId && ids.includes(String(taskId))) errors.push('A task cannot depend on itself.');
+  const deps = ids.length ? await Task.find({ _id: { $in: ids }, project: project._id }).select('_id').lean() : [];
+  if (deps.length !== ids.length) errors.push('Dependencies must be tasks in this project.');
+
+  // Cycle check: walk the dependency graph from each dependency; reaching this task is a cycle.
+  if (taskId && deps.length) {
+    const seen = new Set();
+    let frontier = deps.map(d => String(d._id));
+    for (let depth = 0; frontier.length && depth < 50; depth++) {
+      if (frontier.includes(String(taskId))) { errors.push('Those dependencies would create a cycle.'); break; }
+      frontier.forEach(id => seen.add(id));
+      const next = await Task.find({ _id: { $in: frontier }, project: project._id }).select('dependsOn').lean();
+      frontier = [...new Set(next.flatMap(n => (n.dependsOn || []).map(String)))].filter(id => !seen.has(id));
+    }
+  }
+  return { errors, parent, dependsOn: deps.map(d => d._id) };
+}
+
+async function getAssignableUsers(project, user, role) {
   const ids = project.members
     .filter(m => m.role !== 'viewer')
     .map(m => m.user._id || m.user);
-  return User.find({ _id: { $in: ids }, accountStatus: 'active' })
-    .select('fullName email').lean();
+  const users = await User.find({ _id: { $in: ids }, accountStatus: 'active' })
+    .select('fullName email').sort({ fullName: 1 }).lean();
+  // Only managers assign other people; contributors may take a task themselves.
+  if (policy.isManagerRole(role)) return users;
+  return users.filter(u => policy.sameId(u._id, user._id));
+}
+
+async function formContext(req, task = null) {
+  const canManage = policy.isManagerRole(req.projectRole) || isSystemAdmin(req.user);
+  const [assignableUsers, milestones, candidates] = await Promise.all([
+    getAssignableUsers(req.project, req.user, req.projectRole),
+    Milestone.find({ project: req.project._id, status: 'open' }).sort({ dueDate: 1 }).lean(),
+    Task.find({ project: req.project._id, status: { $ne: 'archived' }, ...(task ? { _id: { $ne: task._id } } : {}) })
+      .select('title ticketNumber parent isConfidential assignee createdBy').sort({ ticketNumber: 1, createdAt: 1 }).limit(300).lean()
+  ]);
+  const candidateTasks = candidates
+    .filter(c => policy.canSeeTask(req.user, req.projectRole, c))
+    .map(c => ({ ...c, ticket: formatTicket(req.project.key, c) }));
+  return { assignableUsers, milestones, candidateTasks, taskTypes: TASK_TYPES, canManage };
+}
+
+async function validMilestone(project, milestoneId) {
+  if (!milestoneId) return null;
+  if (!isId(milestoneId)) return undefined;
+  const m = await Milestone.findOne({ _id: milestoneId, project: project._id }).select('_id').lean();
+  return m ? m._id : undefined;
+}
+
+async function notifyAssigned(req, task, assigneeId) {
+  if (!assigneeId || policy.sameId(assigneeId, req.user._id)) return;
+  const path = taskUrl(req.project, task);
+  const assignee = await User.findById(assigneeId).select('email fullName accountStatus notificationPrefs').lean();
+  await deliver({
+    recipient: assignee || assigneeId,
+    type: 'task_assigned',
+    message: `You have been assigned to "${task.title}" in ${req.project.name}.`,
+    link: { link: path, projectId: req.project._id, taskId: task._id },
+    email: {
+      subject: `You've been assigned to "${task.title}"`,
+      html: taskEmailHtml(assignee ? assignee.fullName : '', `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, path)
+    }
+  });
 }
 
 // GET /projects/:projectId/tasks/new
 async function getNewTask(req, res) {
-  const assignableUsers = await getAssignableUsers(req.project);
-
-  res.render('tasks/new', {
-    title: 'New Task',
-    project: req.project,
-    assignableUsers,
-    errors: []
-  });
+  const ctx = await formContext(req);
+  let parentTask = null;
+  if (req.query.parent && isId(req.query.parent)) {
+    parentTask = ctx.candidateTasks.find(c => c._id.toString() === String(req.query.parent) && !c.parent) || null;
+  }
+  res.render('tasks/new', { title: 'New Task', project: req.project, ...ctx, parentTask, errors: [] });
 }
 
 // POST /projects/:projectId/tasks
 async function createTask(req, res) {
   const { title, description, assigneeId, priority, dueDate, isConfidential,
-    requiresLeadApproval, externalUrl, checklistItems } = req.body;
+    requiresLeadApproval, externalUrl, checklistItems, type } = req.body;
+  const canManage = policy.isManagerRole(req.projectRole) || isSystemAdmin(req.user);
   const errors = [];
 
-  if (!title || !title.trim()) errors.push('Task title is required.');
+  if (!title || !String(title).trim()) errors.push('Task title is required.');
   if (externalUrl && !validateExternalUrl(externalUrl)) errors.push('External URL must start with http:// or https://');
   if (assigneeId) {
-    const isMember = req.project.members.some(m => (m.user._id || m.user).toString() === assigneeId);
-    if (!isMember) errors.push('Assignee must be a member of this project.');
+    if (!isId(assigneeId) || !policy.isAssignableMember(req.project, assigneeId)) {
+      errors.push('Assignee must be an active, non-viewer member of this project.');
+    } else if (!canManage && !policy.sameId(assigneeId, req.user._id)) {
+      errors.push('Only managers can assign tasks to other people.');
+    }
   }
+  if (type && !TASK_TYPES.includes(type)) errors.push('Invalid task type.');
+  if (priority && !Task.PRIORITIES.includes(priority)) errors.push('Invalid priority.');
+
+  let relations = { errors: [], parent: null, dependsOn: [] };
+  let milestone = null;
+  if (canManage) {
+    relations = await validateRelations(req.project, null, req.body.parentId, req.body.dependsOn);
+    milestone = await validMilestone(req.project, req.body.milestoneId);
+    if (milestone === undefined) errors.push('Milestone must belong to this project.');
+  }
+  errors.push(...relations.errors);
 
   if (errors.length) {
-    const assignableUsers = await getAssignableUsers(req.project);
-    return res.render('tasks/new', {
-      title: 'New Task', project: req.project,
-      assignableUsers, errors, body: req.body
-    });
+    const ctx = await formContext(req);
+    return res.status(422).render('tasks/new', { title: 'New Task', project: req.project, ...ctx, parentTask: null, errors, body: req.body });
   }
 
-  let initialStatus = 'draft';
-  if (assigneeId) initialStatus = 'assigned';
-
-  const checklist = [];
-  if (checklistItems) {
-    const items = Array.isArray(checklistItems) ? checklistItems : [checklistItems];
-    items.forEach(item => { if (item && item.trim()) checklist.push({ item: item.trim() }); });
-  }
+  const initialStatus = assigneeId ? 'assigned' : 'draft';
+  await ensureProjectKey(req.project);
+  const ticketNumber = await allocateTicketNumber(req.project._id);
 
   const task = await Task.create({
-    title: title.trim(),
-    description: description ? description.trim() : '',
+    title: String(title).trim(),
+    description: description ? String(description).trim() : '',
     project: req.project._id,
+    ticketNumber,
+    type: type || 'task',
     assignee: assigneeId || null,
     createdBy: req.user._id,
     status: initialStatus,
     priority: priority || 'medium',
     dueDate: dueDate || null,
     isConfidential: isConfidential === 'on',
-    requiresLeadApproval: requiresLeadApproval === 'on',
-    externalUrl: externalUrl ? externalUrl.trim() : '',
-    checklist,
+    requiresLeadApproval: canManage ? requiresLeadApproval === 'on' : false,
+    externalUrl: externalUrl ? String(externalUrl).trim() : '',
+    labels: parseLabels(req.body.labelsText),
+    acceptanceCriteria: parseCriteria(req.body.acceptanceCriteriaText).map(text => ({ text })),
+    checklist: parseChecklist(checklistItems),
+    parent: relations.parent,
+    dependsOn: relations.dependsOn,
+    milestone: milestone || null,
+    ownerAction: canManage ? String(req.body.ownerAction || '').trim().slice(0, 40) : '',
     statusHistory: [{ status: initialStatus, changedBy: req.user._id }]
   });
 
-  if (assigneeId && assigneeId !== req.user._id.toString()) {
-    const taskPath = `/projects/${req.project._id}/tasks/${task._id}`;
-    await notify(assigneeId, 'task_assigned',
-      `You have been assigned to "${task.title}" in ${req.project.name}.`,
-      { link: taskPath, projectId: req.project._id, taskId: task._id });
-    const assignee = await User.findById(assigneeId).select('email fullName').lean();
-    if (assignee) {
-      await sendTaskEmail(
-        assignee.email,
-        `You've been assigned to "${task.title}"`,
-        taskEmailHtml(assignee.fullName, `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, taskPath)
-      );
-    }
-  }
+  await notifyAssigned(req, task, assigneeId);
 
-  req.session.flash = { success: `Task "${task.title}" created.` };
-  res.redirect(`/projects/${req.project._id}/tasks/${task._id}`);
+  req.session.flash = { success: `Task ${formatTicket(req.project.key, task)} "${task.title}" created.` };
+  res.redirect(taskUrl(req.project, task));
 }
 
 // GET /projects/:projectId/tasks/:taskId
 async function getTask(req, res) {
   const task = req.task;
-  const canSeeContent = task.isVisibleTo(req.user) ||
-    ELEVATED_ROLES.includes(req.projectRole);
-
-  if (!canSeeContent) {
+  if (!policy.canSeeTask(req.user, req.projectRole, task)) {
     return res.render('tasks/locked', { title: 'Confidential Task', project: req.project });
   }
 
-  const canEdit = MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user) ||
-    (['developer','member'].includes(req.projectRole) && task.assignee &&
-      task.assignee._id.toString() === req.user._id.toString());
+  const canEdit = policy.canEditTask(req.user, req.projectRole, task);
+  const canManage = policy.isManagerRole(req.projectRole) || isSystemAdmin(req.user);
 
-  const availableTransitions = getAvailableTransitions(req.projectRole, task.status);
+  // Explain each available status action, including why it is blocked.
+  const transitions = getAvailableTransitions(req.projectRole, task.status).map(s => ({
+    status: s,
+    label: STATUS_LABELS[s],
+    blockedReason: workflow.checkTransition({
+      task, user: req.user, projectRole: req.projectRole, newStatus: s,
+      note: 'x', criteriaMet: (task.acceptanceCriteria || []).map(() => true)
+    })
+  }));
+  const availableTransitions = transitions.map(t => t.status);
+  const selfReview = task.status === 'ready_for_review' &&
+    (policy.sameId(task.assignee, req.user._id) || policy.sameId(task.submittedBy, req.user._id));
 
   const COMMENTS_PAGE_SIZE = 20;
   const showAllComments = req.query.allComments === '1';
 
-  const [totalComments, files] = await Promise.all([
+  const [totalComments, files, subtasks, dependencies, dependents, milestone, checkpoints, parentTask] = await Promise.all([
     Comment.countDocuments({ task: task._id }),
-    FileRecord.find({ task: task._id }).populate('uploadedBy', 'fullName').sort({ createdAt: -1 }).lean()
+    FileRecord.find({ task: task._id }).populate('uploadedBy', 'fullName').sort({ createdAt: -1 }).lean(),
+    Task.find({ parent: task._id, project: req.project._id }).select('title ticketNumber status isConfidential assignee createdBy').lean(),
+    Task.find({ _id: { $in: task.dependsOn || [] }, project: req.project._id }).select('title ticketNumber status isConfidential assignee createdBy').lean(),
+    Task.find({ dependsOn: task._id, project: req.project._id }).select('title ticketNumber status isConfidential assignee createdBy').lean(),
+    task.milestone ? Milestone.findOne({ _id: task.milestone, project: req.project._id }).lean() : null,
+    AgentCheckpoint.find({ task: task._id }).sort({ updatedAt: -1 }).limit(10).lean(),
+    task.parent ? Task.findOne({ _id: task.parent, project: req.project._id }).select('title ticketNumber isConfidential assignee createdBy').lean() : null
   ]);
+
+  // Related tasks are listed only if the viewer may see them.
+  const related = list => list.map(t => ({
+    ...t,
+    ticket: formatTicket(req.project.key, t),
+    visible: policy.canSeeTask(req.user, req.projectRole, t)
+  }));
 
   let comments;
   if (showAllComments || totalComments <= COMMENTS_PAGE_SIZE) {
@@ -222,247 +300,174 @@ async function getTask(req, res) {
     }
   }
 
+  const pinned = (req.user.pinnedTasks || []).some(id => policy.sameId(id, task._id));
+
   res.render('tasks/show', {
     title: task.title,
     project: req.project,
     task,
+    ticket: formatTicket(req.project.key, task),
     canEdit,
+    canManage,
     availableTransitions,
+    transitions,
+    selfReview,
+    isSysAdmin: isSystemAdmin(req.user),
     statusLabels: STATUS_LABELS,
     projectRole: req.projectRole,
     comments,
     totalComments,
     olderCount,
     files,
-    formatSize
+    formatSize,
+    subtasks: related(subtasks),
+    dependencies: related(dependencies),
+    dependents: related(dependents),
+    parentTask: parentTask ? related([parentTask])[0] : null,
+    milestone,
+    checkpoints,
+    pinned,
+    evidenceKinds: EVIDENCE_KINDS
   });
 }
 
 // GET /projects/:projectId/tasks/:taskId/edit
 async function getEditTask(req, res) {
   const task = req.task;
-  const canEdit = MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user) ||
-    (['developer','member'].includes(req.projectRole) && task.assignee &&
-      task.assignee._id.toString() === req.user._id.toString());
-
-  if (!canEdit) return res.status(403).render('errors/403', { title: '403 Forbidden' });
-
-  const assignableUsers = await getAssignableUsers(req.project);
-
-  res.render('tasks/edit', {
-    title: `Edit — ${task.title}`,
-    project: req.project,
-    task,
-    assignableUsers,
-    errors: []
-  });
+  if (!policy.canEditTask(req.user, req.projectRole, task)) return res.status(403).render('errors/403', { title: '403 Forbidden' });
+  const ctx = await formContext(req, task);
+  res.render('tasks/edit', { title: `Edit — ${task.title}`, project: req.project, task, ...ctx, errors: [] });
 }
+
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // POST /projects/:projectId/tasks/:taskId/edit
 async function updateTask(req, res) {
   const task = req.task;
-  const canEdit = MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user) ||
-    (['developer','member'].includes(req.projectRole) && task.assignee &&
-      task.assignee._id.toString() === req.user._id.toString());
-
-  if (!canEdit) return res.status(403).render('errors/403', { title: '403 Forbidden' });
+  const role = req.projectRole;
+  if (!policy.canEditTask(req.user, role, task)) return res.status(403).render('errors/403', { title: '403 Forbidden' });
+  const canManage = policy.isManagerRole(role) || isSystemAdmin(req.user);
+  const may = field => canManage || policy.canEditField(role, field);
 
   const { title, description, assigneeId, priority, dueDate, isConfidential,
-    requiresLeadApproval, externalUrl, checklistItems } = req.body;
+    requiresLeadApproval, externalUrl, checklistItems, type } = req.body;
   const errors = [];
 
-  if (!title || !title.trim()) errors.push('Task title is required.');
+  if (!title || !String(title).trim()) errors.push('Task title is required.');
   if (externalUrl && !validateExternalUrl(externalUrl)) errors.push('External URL must start with http:// or https://');
-  if (assigneeId) {
-    const isMember = req.project.members.some(m => (m.user._id || m.user).toString() === assigneeId);
-    if (!isMember) errors.push('Assignee must be a member of this project.');
+  if (may('assigneeId') && assigneeId && (!isId(assigneeId) || !policy.isAssignableMember(req.project, assigneeId))) {
+    errors.push('Assignee must be an active, non-viewer member of this project.');
+  }
+  if (type && !TASK_TYPES.includes(type)) errors.push('Invalid task type.');
+  if (priority && !Task.PRIORITIES.includes(priority)) errors.push('Invalid priority.');
+
+  const newTitle = String(title || '').trim();
+  const newDescription = description ? String(description).trim() : '';
+  const newCriteria = parseCriteria(req.body.acceptanceCriteriaText);
+  const oldCriteria = (task.acceptanceCriteria || []).map(c => c.text);
+  const materialChange = newTitle !== task.title || newDescription !== (task.description || '') || !sameList(newCriteria, oldCriteria);
+
+  // Finished work is locked: reopen it first so a fresh review covers the change.
+  if (task.status === 'completed' && materialChange) {
+    errors.push('This task is completed. Reopen it before changing its title, description or criteria.');
+  }
+
+  let relations = null;
+  let milestone = task.milestone;
+  if (canManage) {
+    relations = await validateRelations(req.project, task._id, req.body.parentId, req.body.dependsOn);
+    errors.push(...relations.errors);
+    milestone = await validMilestone(req.project, req.body.milestoneId);
+    if (milestone === undefined) errors.push('Milestone must belong to this project.');
   }
 
   if (errors.length) {
-    const assignableUsers = await getAssignableUsers(req.project);
-    return res.render('tasks/edit', {
+    const ctx = await formContext(req, task);
+    return res.status(422).render('tasks/edit', {
       title: `Edit — ${task.title}`, project: req.project,
-      task: { ...task.toObject(), ...req.body }, assignableUsers, errors
+      task: { ...task.toObject(), ...req.body, assignee: task.assignee }, ...ctx, errors
     });
   }
 
-  const checklist = [];
-  if (checklistItems) {
-    const items = Array.isArray(checklistItems) ? checklistItems : [checklistItems];
-    items.forEach(item => { if (item && item.trim()) checklist.push({ item: item.trim() }); });
+  const prevAssigneeId = task.assignee ? policy.idOf(task.assignee).toString() : null;
+
+  task.title = newTitle;
+  task.description = newDescription;
+  task.priority = priority || task.priority;
+  task.type = type || task.type || 'task';
+  task.dueDate = dueDate || null;
+  task.externalUrl = externalUrl ? String(externalUrl).trim() : '';
+  task.labels = parseLabels(req.body.labelsText);
+  const checklist = parseChecklist(checklistItems);
+  if (checklist.length > 0) task.checklist = checklist;
+  if (!sameList(newCriteria, oldCriteria)) {
+    // Keep "met" only for criteria whose text did not change.
+    const metByText = new Map((task.acceptanceCriteria || []).map(c => [c.text, c.met]));
+    task.acceptanceCriteria = newCriteria.map(text => ({ text, met: !!metByText.get(text) }));
   }
 
-  const prevAssigneeId = task.assignee ? (task.assignee._id || task.assignee).toString() : null;
+  if (canManage) {
+    task.assignee = assigneeId || null;
+    task.isConfidential = isConfidential === 'on';
+    task.requiresLeadApproval = requiresLeadApproval === 'on';
+    task.parent = relations.parent;
+    task.dependsOn = relations.dependsOn;
+    task.milestone = milestone || null;
+    task.ownerAction = String(req.body.ownerAction || '').trim().slice(0, 40);
+  }
 
-  task.title = title.trim();
-  task.description = description ? description.trim() : '';
-  task.assignee = assigneeId || null;
-  task.priority = priority || task.priority;
-  task.dueDate = dueDate || null;
-  task.isConfidential = isConfidential === 'on';
-  task.requiresLeadApproval = requiresLeadApproval === 'on';
-  task.externalUrl = externalUrl ? externalUrl.trim() : '';
-  if (checklist.length > 0) task.checklist = checklist;
-
-  if (assigneeId && task.status === 'draft') {
+  if (task.assignee && task.status === 'draft') {
     task.status = 'assigned';
     task.statusHistory.push({ status: 'assigned', changedBy: req.user._id });
   }
 
+  // A material edit after approval (or during review) needs a fresh review.
+  let invalidated = false;
+  if (materialChange && ['approved', 'ready_for_review'].includes(task.status) && task.qaReview && task.qaReview.decision) {
+    invalidated = true;
+  }
+  if (materialChange && task.status === 'approved') {
+    task.status = 'ready_for_review';
+    task.qaReview = { reviewedBy: null, decision: null, note: '', reviewedAt: null, override: false };
+    task.acceptanceCriteria.forEach(c => { c.met = false; });
+    task.statusHistory.push({ status: 'ready_for_review', changedBy: req.user._id, note: 'Approval reset: task changed after QA approval' });
+    invalidated = true;
+  }
+  task.version = (task.version || 0) + 1;
+
   await task.save();
 
-  const newAssigneeId = assigneeId ? assigneeId.toString() : null;
-  if (newAssigneeId && newAssigneeId !== prevAssigneeId && newAssigneeId !== req.user._id.toString()) {
-    const taskPath = `/projects/${req.project._id}/tasks/${task._id}`;
-    await notify(newAssigneeId, 'task_assigned', `You were assigned to "${task.title}".`,
-      { link: taskPath, projectId: req.project._id, taskId: task._id });
-    const assignee = await User.findById(newAssigneeId).select('email fullName').lean();
-    if (assignee) {
-      await sendTaskEmail(
-        assignee.email,
-        `You've been assigned to "${task.title}"`,
-        taskEmailHtml(assignee.fullName, `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, taskPath)
-      );
-    }
-  }
+  const newAssigneeId = task.assignee ? policy.idOf(task.assignee).toString() : null;
+  if (newAssigneeId && newAssigneeId !== prevAssigneeId) await notifyAssigned(req, task, newAssigneeId);
 
-  req.session.flash = { success: 'Task updated.' };
-  res.redirect(`/projects/${req.project._id}/tasks/${task._id}`);
-}
-
-// POST /projects/:projectId/tasks/:taskId/status
-async function updateStatus(req, res) {
-  const task = req.task;
-  const { newStatus, note } = req.body;
-  const isXhr = req.xhr;
-
-  const allowed = getAvailableTransitions(req.projectRole, task.status);
-  if (!allowed.includes(newStatus)) {
-    if (isXhr) return res.json({ ok: false, error: 'That status change is not allowed.' });
-    req.session.flash = { error: 'That status change is not allowed.' };
-    return res.redirect(`/projects/${req.project._id}/tasks/${task._id}`);
-  }
-
-  // Record QA review when QM approves or returns (use newStatus before auto-complete conversion)
-  if (task.status === 'ready_for_review' &&
-    ['approved', 'returned_for_refinement'].includes(newStatus) &&
-    ELEVATED_ROLES.includes(req.projectRole)) {
-    task.qaReview = {
-      reviewedBy: req.user._id,
-      decision: newStatus === 'returned_for_refinement' ? 'returned' : 'approved',
-      note: note || '',
-      reviewedAt: new Date()
-    };
-  }
-
-  // QM approves: respect requiresLeadApproval
-  let finalStatus = newStatus;
-  if (newStatus === 'approved' && !task.requiresLeadApproval &&
-    ELEVATED_ROLES.includes(req.projectRole)) {
-    finalStatus = 'completed';
-  }
-
-  // Record lead approval when PL completes an approved task
-  if (task.status === 'approved' && finalStatus === 'completed' &&
-    (MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user))) {
-    task.leadApproval = {
-      approvedBy: req.user._id,
-      note: note || '',
-      approvedAt: new Date()
-    };
-  }
-
-  task.status = finalStatus;
-  task.statusHistory.push({ status: finalStatus, changedBy: req.user._id, note: note || '' });
-  await task.save();
-
-  // Notifications + emails
-  const taskPath = `/projects/${req.project._id}/tasks/${task._id}`;
-  const opts = { link: taskPath, projectId: req.project._id, taskId: task._id };
-  const assigneeId = task.assignee ? task.assignee._id || task.assignee : null;
-  const assigneeEmail = task.assignee && task.assignee.email ? task.assignee.email : null;
-  const assigneeName  = task.assignee && task.assignee.fullName ? task.assignee.fullName : null;
-
-  if (finalStatus === 'assigned' && assigneeId && assigneeId.toString() !== req.user._id.toString()) {
-    await notify(assigneeId, 'task_assigned', `You were assigned to "${task.title}".`, opts);
-    if (assigneeEmail) {
-      await sendTaskEmail(
-        assigneeEmail,
-        `You've been assigned to "${task.title}"`,
-        taskEmailHtml(assigneeName, `You have been assigned to <strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong>.`, taskPath)
-      );
-    }
-  }
-  if (finalStatus === 'ready_for_review') {
-    const qmMembers = req.project.members
-      .filter(m => ['quality_manager','manager','owner','project_lead'].includes(m.role) && m.user._id.toString() !== req.user._id.toString());
-    await notifyMany(qmMembers.map(m => m.user._id), 'task_ready_for_review', `"${task.title}" is ready for review.`, opts);
-    await Promise.all(qmMembers.filter(m => m.user.email).map(m =>
-      sendTaskEmail(
-        m.user.email,
-        `"${task.title}" is ready for review`,
-        taskEmailHtml(m.user.fullName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> has been submitted for review.`, taskPath)
-      )
-    ));
-  }
-  if (finalStatus === 'returned_for_refinement' && assigneeId && assigneeId.toString() !== req.user._id.toString()) {
-    await notify(assigneeId, 'task_returned', `"${task.title}" was returned for refinement.`, opts);
-    if (assigneeEmail) {
-      const qaNote = note ? ` The reviewer noted: <em>${esc(note)}</em>` : '';
-      await sendTaskEmail(
-        assigneeEmail,
-        `"${task.title}" was returned for refinement`,
-        taskEmailHtml(assigneeName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> has been returned for refinement.${qaNote}`, taskPath)
-      );
-    }
-  }
-  if (finalStatus === 'approved' && task.requiresLeadApproval) {
-    const leadMembers = req.project.members
-      .filter(m => MANAGER_ROLES.includes(m.role) && m.user._id.toString() !== req.user._id.toString());
-    await notifyMany(leadMembers.map(m => m.user._id), 'task_approved', `"${task.title}" was approved by QA and needs your sign-off.`, opts);
-    await Promise.all(leadMembers.filter(m => m.user.email).map(m =>
-      sendTaskEmail(
-        m.user.email,
-        `"${task.title}" needs your sign-off`,
-        taskEmailHtml(m.user.fullName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> was approved by QA and needs your final sign-off.`, taskPath)
-      )
-    ));
-  }
-  if (finalStatus === 'completed') {
-    if (assigneeId && assigneeId.toString() !== req.user._id.toString()) {
-      await notify(assigneeId, 'task_completed', `"${task.title}" has been completed.`, opts);
-      if (assigneeEmail) {
-        await sendTaskEmail(
-          assigneeEmail,
-          `"${task.title}" has been completed`,
-          taskEmailHtml(assigneeName, `<strong>${esc(task.title)}</strong> in <strong>${esc(req.project.name)}</strong> has been completed.`, taskPath)
-        );
-      }
-    }
-  }
-
-  if (isXhr) return res.json({ ok: true, status: finalStatus });
-  req.session.flash = { success: `Status updated to "${STATUS_LABELS[finalStatus]}".` };
-  res.redirect(`/projects/${req.project._id}/tasks/${task._id}`);
+  req.session.flash = { success: invalidated ? 'Task updated. The change needs a fresh QA review.' : 'Task updated.' };
+  res.redirect(taskUrl(req.project, task));
 }
 
 // POST /projects/:projectId/tasks/:taskId/duplicate
 async function duplicateTask(req, res) {
   const src = req.task;
+  await ensureProjectKey(req.project);
+  const ticketNumber = await allocateTicketNumber(req.project._id);
   const copy = await Task.create({
     project:             req.project._id,
-    title:               `Copy of ${src.title}`,
+    ticketNumber,
+    title:               `Copy of ${src.title}`.slice(0, 300),
     description:         src.description || '',
+    type:                src.type || 'task',
     priority:            src.priority,
     dueDate:             src.dueDate,
     externalUrl:         src.externalUrl || '',
     isConfidential:      src.isConfidential,
     requiresLeadApproval: src.requiresLeadApproval,
+    labels:              src.labels || [],
+    milestone:           src.milestone || null,
     checklist:           (src.checklist || []).map(c => ({ item: c.item, completed: false })),
+    acceptanceCriteria:  (src.acceptanceCriteria || []).map(c => ({ text: c.text, met: false })),
     status:              'draft',
     assignee:            null,
     createdBy:           req.user._id,
-    statusHistory:       [{ status: 'draft', changedBy: req.user._id, note: `Duplicated from task ${src._id}` }]
+    statusHistory:       [{ status: 'draft', changedBy: req.user._id, note: `Duplicated from ${formatTicket(req.project.key, src)}` }]
   });
   req.session.flash = { success: `Task duplicated as "${copy.title}".` };
   res.redirect(`/projects/${req.project._id}/tasks/${copy._id}/edit`);
@@ -470,25 +475,50 @@ async function duplicateTask(req, res) {
 
 // POST /projects/:projectId/tasks/:taskId/archive
 async function archiveTask(req, res) {
-  if (!MANAGER_ROLES.includes(req.projectRole) && !isSystemAdmin(req.user)) {
+  if (!policy.isManagerRole(req.projectRole) && !isSystemAdmin(req.user)) {
     return res.status(403).render('errors/403', { title: '403 Forbidden' });
   }
   const task = req.task;
+  if (task.status === 'archived') return res.redirect(`/projects/${req.project._id}/tasks`);
   task.status = 'archived';
   task.archivedAt = new Date();
+  task.version = (task.version || 0) + 1;
   task.statusHistory.push({ status: 'archived', changedBy: req.user._id });
   await task.save();
-  req.session.flash = { success: `Task "${task.title}" archived.` };
+  await audit('task_archived', req.user, { targetType: 'task', targetId: task._id, targetName: task.title, projectId: req.project._id });
+  req.session.flash = { success: `Task "${task.title}" archived. Managers can restore it from the task page.` };
   res.redirect(`/projects/${req.project._id}/tasks`);
 }
 
+// POST /projects/:projectId/tasks/:taskId/restore
+async function restoreTask(req, res) {
+  if (!policy.isManagerRole(req.projectRole) && !isSystemAdmin(req.user)) {
+    return res.status(403).render('errors/403', { title: '403 Forbidden' });
+  }
+  const task = req.task;
+  if (task.status !== 'archived') return res.redirect(taskUrl(req.project, task));
+  // Back to the last status before archiving.
+  const prior = [...(task.statusHistory || [])].reverse().find(h => h.status && h.status !== 'archived');
+  const status = prior ? prior.status : 'draft';
+  task.status = status;
+  task.archivedAt = null;
+  task.version = (task.version || 0) + 1;
+  task.statusHistory.push({ status, changedBy: req.user._id, note: 'Restored from archive' });
+  await task.save();
+  await audit('task_restored', req.user, { targetType: 'task', targetId: task._id, targetName: task.title, projectId: req.project._id });
+  req.session.flash = { success: `Task restored to "${STATUS_LABELS[status]}".` };
+  res.redirect(taskUrl(req.project, task));
+}
+
 // POST /projects/:projectId/tasks/:taskId/delete
+// Permanent delete stays available to managers (owner decision 2026-06-16) and is audited.
 async function deleteTask(req, res) {
-  if (!MANAGER_ROLES.includes(req.projectRole) && !isSystemAdmin(req.user)) {
+  if (!policy.isManagerRole(req.projectRole) && !isSystemAdmin(req.user)) {
     return res.status(403).render('errors/403', { title: '403 Forbidden' });
   }
   const taskId = req.task._id;
   const title = req.task.title;
+  const ticket = formatTicket(req.project.key, req.task);
 
   const files = await FileRecord.find({ task: taskId }).select('bucket filePath').lean();
   for (const f of files) {
@@ -500,12 +530,16 @@ async function deleteTask(req, res) {
     Comment.deleteMany({ task: taskId }),
     FileRecord.deleteMany({ task: taskId }),
     Notification.deleteMany({ task: taskId }),
+    AgentCheckpoint.deleteMany({ task: taskId }),
+    // Remove references so no task points at a deleted one.
+    Task.updateMany({ project: req.project._id, dependsOn: taskId }, { $pull: { dependsOn: taskId } }),
+    Task.updateMany({ project: req.project._id, parent: taskId }, { $set: { parent: null } }),
     Task.findByIdAndDelete(taskId),
   ]);
 
   await audit('task_deleted', req.user, {
     targetType: 'task', targetId: taskId, targetName: title,
-    projectId: req.project._id
+    projectId: req.project._id, meta: { ticket }
   });
 
   req.session.flash = { success: `Task "${title}" permanently deleted.` };
@@ -515,269 +549,87 @@ async function deleteTask(req, res) {
 // POST /projects/:projectId/tasks/:taskId/checklist/:index/toggle
 async function toggleChecklistItem(req, res) {
   const task = req.task;
-  const canEdit = MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user) ||
-    (['developer','member'].includes(req.projectRole) && task.assignee &&
-      task.assignee._id.toString() === req.user._id.toString());
-
-  if (!canEdit) {
+  if (!policy.canEditTask(req.user, req.projectRole, task)) {
     req.session.flash = { error: 'You cannot edit this task.' };
-    return res.redirect(`/projects/${req.project._id}/tasks/${task._id}`);
+    return res.redirect(taskUrl(req.project, task));
   }
 
   const index = parseInt(req.params.index, 10);
   if (isNaN(index) || index < 0 || index >= task.checklist.length) {
     req.session.flash = { error: 'Invalid checklist item.' };
-    return res.redirect(`/projects/${req.project._id}/tasks/${task._id}`);
+    return res.redirect(taskUrl(req.project, task));
   }
 
   task.checklist[index].completed = !task.checklist[index].completed;
   await task.save();
 
-  res.redirect(`/projects/${req.project._id}/tasks/${task._id}#checklist`);
+  res.redirect(`${taskUrl(req.project, task)}#checklist`);
 }
 
-// GET /projects/:projectId/tasks
-async function listTasks(req, res) {
-  const { status, priority, search, assigneeId, sort } = req.query;
-  const filter = { project: req.project._id, status: { $ne: 'archived' } };
-  if (status) filter.status = status;
-  if (priority) filter.priority = priority;
-  if (assigneeId === 'unassigned') {
-    filter.assignee = null;
-  } else if (assigneeId) {
-    filter.assignee = assigneeId;
+// POST /projects/:projectId/tasks/:taskId/evidence
+async function addEvidence(req, res) {
+  const task = req.task;
+  const back = `${taskUrl(req.project, task)}#evidence`;
+  const canAdd = policy.canEditTask(req.user, req.projectRole, task) || policy.isElevatedRole(req.projectRole);
+  if (!canAdd) {
+    req.session.flash = { error: 'You cannot add evidence to this task.' };
+    return res.redirect(back);
   }
-  if (search) filter.title = { $regex: search, $options: 'i' };
-
-  const sortMap = {
-    'due_asc': { dueDate: 1 },
-    'priority': { priority: -1 },
-    'status': { status: 1 },
-    'newest': { createdAt: -1 }
-  };
-  const sortOrder = sortMap[sort] || { createdAt: -1 };
-
-  const tasks = await Task.find(filter)
-    .populate('assignee', 'fullName')
-    .populate('createdBy', 'fullName')
-    .sort(sortOrder)
-    .lean();
-
-  const visibleTasks = tasks.map(t => ({
-    ...t,
-    visible: !t.isConfidential || ELEVATED_ROLES.includes(req.projectRole) ||
-      (t.assignee && t.assignee._id.toString() === req.user._id.toString()) ||
-      t.createdBy._id.toString() === req.user._id.toString()
-  }));
-
-  // Build assignee list for filter dropdown
-  const memberIds = req.project.members.map(m => m.user._id || m.user);
-  const assignableUsers = await User.find({ _id: { $in: memberIds }, accountStatus: 'active' })
-    .select('fullName').sort({ fullName: 1 }).lean();
-
-  res.render('tasks/list', {
-    title: 'Tasks',
-    project: req.project,
-    tasks: visibleTasks,
-    statusLabels: STATUS_LABELS,
-    assignableUsers,
-    filters: { status: status || '', priority: priority || '', search: search || '', assigneeId: assigneeId || '', sort: sort || '' },
-    canBulk: MANAGER_ROLES.includes(req.projectRole) || isSystemAdmin(req.user)
+  const url = String(req.body.url || '').trim().slice(0, 2000);
+  const kind = EVIDENCE_KINDS.includes(req.body.kind) ? req.body.kind : 'link';
+  const label = String(req.body.label || '').trim().slice(0, 200);
+  if (!url || !validateExternalUrl(url)) {
+    req.session.flash = { error: 'Evidence must be an http:// or https:// link.' };
+    return res.redirect(back);
+  }
+  if ((task.evidence || []).length >= MAX_EVIDENCE) {
+    req.session.flash = { error: `A task can hold at most ${MAX_EVIDENCE} evidence links.` };
+    return res.redirect(back);
+  }
+  await Task.updateOne({ _id: task._id }, {
+    $push: { evidence: { kind, url, label, source: 'user', addedBy: req.user._id, addedAt: new Date() } }
   });
+  req.session.flash = { success: 'Evidence added.' };
+  res.redirect(back);
 }
 
-// POST /projects/:projectId/tasks/bulk
-async function bulkUpdateTasks(req, res) {
-  if (!MANAGER_ROLES.includes(req.projectRole) && !isSystemAdmin(req.user)) {
-    req.session.flash = { error: 'You do not have permission to bulk update tasks.' };
-    return res.redirect(`/projects/${req.project._id}/tasks`);
+// POST /projects/:projectId/tasks/:taskId/evidence/:evidenceId/delete
+async function deleteEvidence(req, res) {
+  const task = req.task;
+  const back = `${taskUrl(req.project, task)}#evidence`;
+  const item = (task.evidence || []).find(e => e._id.toString() === String(req.params.evidenceId));
+  if (!item) return res.redirect(back);
+  const canDelete = policy.isManagerRole(req.projectRole) || isSystemAdmin(req.user) || policy.sameId(item.addedBy, req.user._id);
+  // Evidence that a completed review relied on stays put.
+  if (!canDelete || ['approved', 'completed'].includes(task.status)) {
+    req.session.flash = { error: 'This evidence cannot be removed now.' };
+    return res.redirect(back);
   }
+  await Task.updateOne({ _id: task._id }, { $pull: { evidence: { _id: item._id } } });
+  req.session.flash = { success: 'Evidence removed.' };
+  res.redirect(back);
+}
 
-  const { action } = req.body;
-  let taskIds = req.body.taskIds;
-  if (!taskIds) {
-    req.session.flash = { error: 'No tasks selected.' };
-    return res.redirect(`/projects/${req.project._id}/tasks`);
-  }
-  if (!Array.isArray(taskIds)) taskIds = [taskIds];
-
-  const VALID_STATUSES   = ['draft', 'assigned', 'in_progress', 'ready_for_review', 'returned_for_refinement', 'approved', 'blocked', 'completed'];
-  const VALID_PRIORITIES = ['low', 'medium', 'high', 'critical'];
-
-  if (action === 'status') {
-    const newStatus = req.body.statusValue;
-    if (!VALID_STATUSES.includes(newStatus)) {
-      req.session.flash = { error: 'Invalid status.' };
-      return res.redirect(`/projects/${req.project._id}/tasks`);
-    }
-    await Task.updateMany(
-      { _id: { $in: taskIds }, project: req.project._id, status: { $ne: 'archived' } },
-      { $set: { status: newStatus }, $push: { statusHistory: { status: newStatus, changedBy: req.user._id, note: 'Bulk update' } } }
-    );
-    req.session.flash = { success: `Updated ${taskIds.length} task${taskIds.length !== 1 ? 's' : ''} to "${STATUS_LABELS[newStatus]}".` };
-  } else if (action === 'priority') {
-    const newPriority = req.body.priorityValue;
-    if (!VALID_PRIORITIES.includes(newPriority)) {
-      req.session.flash = { error: 'Invalid priority.' };
-      return res.redirect(`/projects/${req.project._id}/tasks`);
-    }
-    await Task.updateMany(
-      { _id: { $in: taskIds }, project: req.project._id, status: { $ne: 'archived' } },
-      { $set: { priority: newPriority } }
-    );
-    req.session.flash = { success: `Updated priority for ${taskIds.length} task${taskIds.length !== 1 ? 's' : ''}.` };
+// POST /projects/:projectId/tasks/:taskId/pin
+async function togglePin(req, res) {
+  const task = req.task;
+  const pinned = (req.user.pinnedTasks || []).some(id => policy.sameId(id, task._id));
+  if (pinned) {
+    await User.updateOne({ _id: req.user._id }, { $pull: { pinnedTasks: task._id } });
   } else {
-    req.session.flash = { error: 'Unknown bulk action.' };
+    if ((req.user.pinnedTasks || []).length >= 50) {
+      req.session.flash = { error: 'You can pin at most 50 tasks.' };
+      return res.redirect(taskUrl(req.project, task));
+    }
+    await User.updateOne({ _id: req.user._id }, { $addToSet: { pinnedTasks: task._id } });
   }
-
-  res.redirect(`/projects/${req.project._id}/tasks`);
-}
-
-// GET /projects/:projectId/kanban
-async function getKanban(req, res) {
-  const COLUMNS = [
-    { key: 'draft', label: 'Draft', statuses: ['draft'] },
-    { key: 'assigned', label: 'Assigned', statuses: ['assigned'] },
-    { key: 'in_progress', label: 'In Progress', statuses: ['in_progress'] },
-    { key: 'review', label: 'Review', statuses: ['ready_for_review', 'returned_for_refinement'] },
-    { key: 'approved', label: 'Approved', statuses: ['approved'] },
-    { key: 'done', label: 'Done', statuses: ['completed'] },
-    { key: 'blocked', label: 'Blocked', statuses: ['blocked'] }
-  ];
-
-  const tasks = await Task.find({ project: req.project._id, status: { $ne: 'archived' } })
-    .populate('assignee', 'fullName')
-    .lean();
-
-  const canSeeConfidential = ELEVATED_ROLES.includes(req.projectRole);
-
-  const columns = COLUMNS.map(col => ({
-    ...col,
-    tasks: tasks
-      .filter(t => col.statuses.includes(t.status))
-      .map(t => {
-        const visible = !t.isConfidential || canSeeConfidential ||
-          (t.assignee && t.assignee._id.toString() === req.user._id.toString()) ||
-          t.createdBy.toString() === req.user._id.toString();
-        return { ...t, visible };
-      })
-  }));
-
-  res.render('projects/kanban', {
-    title: `${req.project.name} — Kanban`,
-    project: req.project,
-    columns,
-    projectRole: req.projectRole
-  });
-}
-
-// GET /tasks — global task search across all accessible projects
-async function listAllTasks(req, res) {
-  const { search, status, priority, projectId, assigneeId, sort } = req.query;
-  const { isSystemAdmin: _isSA } = require('../utils/roles');
-  const isSuperAdmin = _isSA(req.user);
-
-  // Resolve accessible projects
-  const projectFilter = isSuperAdmin ? {} : { 'members.user': req.user._id };
-  const accessibleProjects = await Project.find(projectFilter).select('_id name').sort({ name: 1 }).lean();
-  const accessibleIds = accessibleProjects.map(p => p._id);
-
-  const filter = { project: { $in: accessibleIds }, status: { $ne: 'archived' } };
-  if (status) filter.status = status;
-  if (priority) filter.priority = priority;
-  if (projectId) filter.project = projectId;
-  if (assigneeId === 'mine') filter.assignee = req.user._id;
-  else if (assigneeId === 'unassigned') filter.assignee = null;
-  if (search) filter.title = { $regex: search, $options: 'i' };
-
-  const sortMap = {
-    'due_asc': { dueDate: 1 },
-    'priority': { priority: -1 },
-    'status': { status: 1 },
-    'newest': { createdAt: -1 }
-  };
-  const sortOrder = sortMap[sort] || { updatedAt: -1 };
-
-  const PAGE_SIZE = 25;
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const total = await Task.countDocuments(filter);
-  const totalPages = Math.ceil(total / PAGE_SIZE) || 1;
-  const safePage = Math.min(page, totalPages);
-
-  const tasks = await Task.find(filter)
-    .populate('project', 'name')
-    .populate('assignee', 'fullName')
-    .sort(sortOrder)
-    .skip((safePage - 1) * PAGE_SIZE)
-    .limit(PAGE_SIZE)
-    .lean();
-
-  const qp = new URLSearchParams();
-  if (search)    qp.set('search', search);
-  if (status)    qp.set('status', status);
-  if (priority)  qp.set('priority', priority);
-  if (projectId) qp.set('projectId', projectId);
-  if (assigneeId) qp.set('assigneeId', assigneeId);
-  if (sort)      qp.set('sort', sort);
-
-  res.render('tasks/all', {
-    title: 'All Tasks',
-    tasks,
-    accessibleProjects,
-    statusLabels: STATUS_LABELS,
-    filters: { search: search || '', status: status || '', priority: priority || '', projectId: projectId || '', assigneeId: assigneeId || '', sort: sort || '' },
-    pagination: { page: safePage, totalPages, total, queryBase: qp.toString() }
-  });
-}
-
-async function getMyTasks(req, res) {
-  const { status, project: projectFilter, showCompleted, sort = 'dueDate' } = req.query;
-
-  const query = { assignee: req.user._id };
-  if (showCompleted === '1') {
-    query.status = { $ne: 'archived' };
-  } else {
-    query.status = { $nin: ['archived', 'completed'] };
-  }
-  if (status) query.status = status;
-  if (projectFilter) query.project = projectFilter;
-
-  const tasks = await Task.find(query)
-    .populate('project', 'name _id')
-    .sort(sort === 'priority' ? { priority: -1, dueDate: 1 } : { dueDate: 1, createdAt: -1 })
-    .lean();
-
-  const projects = await Project.find({ 'members.user': req.user._id, status: { $ne: 'archived' } })
-    .select('name _id').sort({ name: 1 }).lean();
-
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  const weekEnd = new Date(now);
-  weekEnd.setDate(weekEnd.getDate() + 7);
-
-  const overdue = [], thisWeek = [], later = [];
-  for (const task of tasks) {
-    if (!task.dueDate) { later.push(task); continue; }
-    const due = new Date(task.dueDate);
-    due.setHours(0, 0, 0, 0);
-    if (due < now) overdue.push(task);
-    else if (due <= weekEnd) thisWeek.push(task);
-    else later.push(task);
-  }
-
-  res.render('tasks/my-tasks', {
-    title: 'My Tasks',
-    overdue,
-    thisWeek,
-    later,
-    total: tasks.length,
-    projects,
-    filters: req.query,
-    statusLabels: STATUS_LABELS
-  });
+  req.session.flash = { success: pinned ? 'Task unpinned.' : 'Task pinned to My Tasks.' };
+  res.redirect(taskUrl(req.project, task));
 }
 
 module.exports = {
   getNewTask, createTask, getTask, getEditTask, updateTask,
-  updateStatus, duplicateTask, archiveTask, deleteTask, toggleChecklistItem, listTasks, bulkUpdateTasks, getKanban, listAllTasks, getMyTasks
+  duplicateTask, archiveTask, restoreTask, deleteTask, toggleChecklistItem,
+  addEvidence, deleteEvidence, togglePin,
+  parseLabels, parseCriteria, validateRelations, validateExternalUrl
 };

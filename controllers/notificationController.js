@@ -1,4 +1,6 @@
 const Notification = require('../models/Notification');
+const User = require('../models/User');
+const { EMAIL_TYPES } = require('../services/notificationService');
 
 const TYPE_LABELS = {
   task_assigned: 'Task Assigned',
@@ -7,6 +9,11 @@ const TYPE_LABELS = {
   task_returned: 'Returned for Refinement',
   task_completed: 'Task Completed',
   task_comment: 'New Comment',
+  task_mention: 'Mention',
+  task_blocked: 'Task Blocked',
+  task_reopened: 'Task Reopened',
+  task_overdue: 'Overdue',
+  integration: 'Integration',
   account_activated: 'Account Activated',
   general: 'Notification'
 };
@@ -33,6 +40,20 @@ async function listNotifications(req, res) {
   });
 }
 
+async function getPreferences(req, res) {
+  const off = (req.user.notificationPrefs && req.user.notificationPrefs.emailOff) || [];
+  res.render('notifications/preferences', { title: 'Notification preferences', types: EMAIL_TYPES, off });
+}
+
+async function postPreferences(req, res) {
+  // Checked boxes = email ON. Everything not checked is switched off.
+  const on = new Set([].concat(req.body.emailOn || []).map(String));
+  const emailOff = Object.keys(EMAIL_TYPES).filter(t => !on.has(t));
+  await User.updateOne({ _id: req.user._id }, { $set: { 'notificationPrefs.emailOff': emailOff } });
+  req.session.flash = { success: 'Preferences saved. In-app notifications always stay on.' };
+  res.redirect('/notifications/preferences');
+}
+
 async function markRead(req, res) {
   await Notification.updateOne(
     { _id: req.params.id, recipient: req.user._id },
@@ -47,4 +68,4 @@ async function markAllRead(req, res) {
   res.redirect('/notifications');
 }
 
-module.exports = { listNotifications, markRead, markAllRead };
+module.exports = { listNotifications, markRead, markAllRead, getPreferences, postPreferences };

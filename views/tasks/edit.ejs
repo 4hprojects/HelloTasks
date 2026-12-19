@@ -34,6 +34,8 @@
           <textarea id="description" name="description" class="form-textarea" rows="5" placeholder="Details, context, acceptance criteria…"><%= task.description %></textarea>
         </div>
 
+        <%- include('_criteria-field', { t: task, criteriaLocked: task.status === 'completed' }) %>
+
         <div class="form-group">
           <label class="form-label">Checklist Items <span class="form-label-optional">optional</span></label>
           <div id="checklistContainer" class="checklist-builder">
@@ -70,13 +72,15 @@
 
         <div class="form-group">
           <label for="assigneeId" class="form-label">Assignee</label>
-          <select id="assigneeId" name="assigneeId" class="form-select">
+          <select id="assigneeId" name="assigneeId" class="form-select" <%= canManage ? '' : 'disabled' %>>
             <option value="">Unassigned</option>
             <% assignableUsers.forEach(u => { %>
               <option value="<%= u._id %>" <%= task.assignee && task.assignee._id && task.assignee._id.toString() === u._id.toString() ? 'selected' : '' %>><%= u.fullName %></option>
             <% }) %>
           </select>
         </div>
+
+        <%- include('_planning-fields', { t: task, taskTypes, milestones, candidateTasks, canManage }) %>
 
         <div class="form-group">
           <label for="priority" class="form-label">Priority</label>
@@ -102,14 +106,14 @@
 
         <div class="form-flags">
           <label class="form-checkbox-label">
-            <input type="checkbox" name="isConfidential" value="on" <%= task.isConfidential ? 'checked' : '' %> />
+            <input type="checkbox" name="isConfidential" <%= canManage ? '' : 'disabled' %> value="on" <%= task.isConfidential ? 'checked' : '' %> />
             <span>
               Confidential
               <span class="form-hint">Hidden from users without task access</span>
             </span>
           </label>
           <label class="form-checkbox-label">
-            <input type="checkbox" name="requiresLeadApproval" value="on" <%= task.requiresLeadApproval ? 'checked' : '' %> />
+            <input type="checkbox" name="requiresLeadApproval" <%= canManage ? '' : 'disabled' %> value="on" <%= task.requiresLeadApproval ? 'checked' : '' %> />
             <span>
               Lead sign-off required
               <span class="form-hint">Won't auto-complete after QA approval</span>

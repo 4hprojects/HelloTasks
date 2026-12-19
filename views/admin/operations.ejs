@@ -1,0 +1,94 @@
+<%
+  const fmt = d => d ? new Date(d).toLocaleString('en-US', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  const flagNames = { api: 'Scoped API (/api/v1)', github: 'GitHub webhooks', helloIntake: 'Hello service intake', planImport: 'Markdown plan import', overdueDigest: 'Daily overdue digest' };
+%>
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Operations</h1>
+    <p class="page-desc">Scheduled jobs, integrations, email deliveries and sensitive actions. Times in Manila.</p>
+  </div>
+</div>
+
+<div class="ops-grid">
+  <section class="panel" aria-labelledby="opsFlags">
+    <div class="panel-header"><h2 class="panel-title" id="opsFlags">Features</h2></div>
+    <div class="panel-body">
+      <ul class="ops-list">
+        <% Object.entries(features).forEach(([k, v]) => { %>
+          <li><span><%= flagNames[k] || k %></span> <span class="badge badge--<%= v ? 'success' : 'neutral' %>"><%= v ? 'on' : 'off' %></span></li>
+        <% }) %>
+        <li><span>Open registration</span> <span class="badge badge--<%= settings.openRegistration ? 'warning' : 'success' %>"><%= settings.openRegistration ? 'on' : 'invite-only' %></span></li>
+        <li><span>Auth rate limit</span> <span class="badge badge--<%= settings.authRateLimitEnabled === false ? 'warning' : 'success' %>"><%= settings.authRateLimitEnabled === false ? 'off' : 'on' %></span></li>
+      </ul>
+      <p class="form-hint">Flags are set with environment variables (see docs/reference/environment-variables.md).</p>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="opsRuntime">
+    <div class="panel-header"><h2 class="panel-title" id="opsRuntime">Runtime</h2></div>
+    <div class="panel-body">
+      <ul class="ops-list">
+        <li><span>Node.js</span> <code><%= runtime.node %></code></li>
+        <li><span>Uptime</span> <span><%= runtime.uptimeMinutes %> min</span></li>
+        <li><span>Memory (RSS)</span> <span><%= runtime.rssMb %> MB</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="opsJobs">
+    <div class="panel-header"><h2 class="panel-title" id="opsJobs">Recent job runs</h2></div>
+    <div class="panel-body">
+      <% if (!jobRuns.length) { %><p class="empty-state">No job has run yet.</p><% } else { %>
+        <ul class="ops-list"><% jobRuns.forEach(j => { %><li><code><%= j._id %></code> <span><%= fmt(j.createdAt) %></span></li><% }) %></ul>
+      <% } %>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="opsDeliveries">
+    <div class="panel-header"><h2 class="panel-title" id="opsDeliveries">Email deliveries (7 days)</h2></div>
+    <div class="panel-body">
+      <% if (!deliveryCounts.length) { %><p class="empty-state">No tracked deliveries.</p><% } else { %>
+        <ul class="ops-list"><% deliveryCounts.forEach(c => { %><li><span><%= c._id %></span> <strong><%= c.n %></strong></li><% }) %></ul>
+      <% } %>
+      <% if (failedDeliveries.length) { %>
+        <h3 class="ops-subtitle">Failed</h3>
+        <ul class="ops-list"><% failedDeliveries.forEach(d => { %><li><code><%= d.key.split(':')[0] %></code> <span class="text-danger text-sm"><%= d.lastError %></span></li><% }) %></ul>
+      <% } %>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="opsEvents">
+    <div class="panel-header"><h2 class="panel-title" id="opsEvents">Integration events (7 days)</h2></div>
+    <div class="panel-body">
+      <% if (!eventCounts.length) { %><p class="empty-state">No webhook deliveries.</p><% } else { %>
+        <ul class="ops-list"><% eventCounts.forEach(c => { %><li><span><%= c._id.provider %> · <%= c._id.status %></span> <strong><%= c.n %></strong></li><% }) %></ul>
+      <% } %>
+      <% if (failedEvents.length) { %>
+        <h3 class="ops-subtitle">Failed (the sender may retry up to 5 times)</h3>
+        <ul class="ops-list"><% failedEvents.forEach(e => { %><li><span><%= e.provider %> <code><%= e.deliveryId %></code></span> <span class="text-danger text-sm"><%= e.result %></span></li><% }) %></ul>
+      <% } %>
+    </div>
+  </section>
+
+  <section class="panel ops-wide" aria-labelledby="opsAudit">
+    <div class="panel-header"><h2 class="panel-title" id="opsAudit">Sensitive actions</h2></div>
+    <div class="panel-body no-padding table-scroll">
+      <% if (!recentAudit.length) { %><p class="empty-state">None recorded.</p><% } else { %>
+      <table class="data-table">
+        <caption class="sr-only">Recent sensitive actions</caption>
+        <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">By</th><th scope="col">Target</th></tr></thead>
+        <tbody>
+          <% recentAudit.forEach(a => { %>
+            <tr>
+              <td class="text-sm"><%= fmt(a.createdAt) %></td>
+              <td><code><%= a.action %></code><% if (a.meta && a.meta.reason) { %><div class="text-secondary text-sm">Reason: <%= a.meta.reason %></div><% } %></td>
+              <td><%= a.performedBy ? a.performedBy.fullName : '—' %></td>
+              <td><%= a.targetName || '—' %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+      <% } %>
+    </div>
+  </section>
+</div>

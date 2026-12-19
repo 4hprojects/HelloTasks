@@ -67,7 +67,10 @@
   </div>
   <% } %>
 
-  <!-- Recipients & Send -->
+  <!-- Recipients & Send (system admins only; managers see a preview of their own projects) -->
+  <% if (scoped) { %>
+  <div class="panel"><div class="panel-body"><p class="text-secondary">This preview covers only the projects you manage. System admins send the report; each manager receives the version for their own projects.</p></div></div>
+  <% } else { %>
   <div class="panel">
     <div class="panel-header">
       <h2 class="panel-title">Recipients</h2>
@@ -75,7 +78,7 @@
     </div>
     <div class="panel-body">
       <% if (recipients.length === 0) { %>
-        <p class="empty-state">No active System Admins or Project Leads found. Add users with those roles before sending.</p>
+        <p class="empty-state">No active system admins or project managers found.</p>
       <% } else { %>
         <ul style="list-style:none;padding:0;margin:0 0 1.5rem;display:flex;flex-direction:column;gap:0.625rem;">
           <% recipients.forEach(r => { %>
@@ -83,7 +86,7 @@
             <div class="user-avatar" style="width:32px;height:32px;font-size:0.8125rem;flex-shrink:0;"><%= r.fullName.charAt(0).toUpperCase() %></div>
             <div>
               <div class="text-sm" style="font-weight:500;"><%= r.fullName %></div>
-              <div class="text-sm text-secondary"><%= r.email %></div>
+              <div class="text-sm text-secondary"><%= r.email %> · <%= r.projectIds ? r.projectIds.length + ' managed project' + (r.projectIds.length === 1 ? '' : 's') : 'all projects' %></div>
             </div>
           </li>
           <% }) %>
@@ -101,7 +104,9 @@
         <% } %>
         <a href="/admin/settings" class="btn btn--ghost">Cancel</a>
       </div>
+      <p class="form-hint mt-sm">People who turned off the weekly report email are skipped.</p>
     </div>
   </div>
+  <% } %>
 
 </div>

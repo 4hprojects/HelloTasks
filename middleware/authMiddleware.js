@@ -9,6 +9,11 @@ async function attachUser(req, res, next) {
     } catch {
       req.user = null;
     }
+    // A suspended or deactivated account loses its session on the next request.
+    if (req.user && req.user.accountStatus !== 'active') {
+      req.user = null;
+      delete req.session.userId;
+    }
   } else {
     req.user = null;
   }

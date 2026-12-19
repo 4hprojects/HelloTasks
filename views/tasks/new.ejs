@@ -16,6 +16,7 @@
 <% } %>
 
 <form method="POST" action="/projects/<%= project._id %>/tasks" class="task-form-layout">
+  <p class="form-hint">Ticket ID <strong><%= project.key ? project.key + '-' + ((project.taskCounter || 0) + 1) : 'assigned on create' %></strong> (approximate until saved)</p>
   <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
   <!-- Main fields -->
@@ -33,6 +34,8 @@
           <label for="description" class="form-label">Description <span class="form-label-optional">optional</span></label>
           <textarea id="description" name="description" class="form-textarea" rows="5" placeholder="Details, context, acceptance criteria…"><%= typeof body !== 'undefined' && body.description ? body.description : '' %></textarea>
         </div>
+
+        <%- include('_criteria-field', { t: typeof body !== 'undefined' ? body : {}, criteriaLocked: false }) %>
 
         <div class="form-group">
           <label class="form-label">Checklist Items <span class="form-label-optional">optional</span></label>
@@ -66,6 +69,8 @@
             <% }) %>
           </select>
         </div>
+
+        <%- include('_planning-fields', { t: typeof body !== 'undefined' ? body : (typeof parentTask !== 'undefined' && parentTask ? { parent: parentTask._id } : {}), taskTypes, milestones, candidateTasks, canManage }) %>
 
         <div class="form-group">
           <label for="priority" class="form-label">Priority</label>

@@ -20,8 +20,9 @@ const authLimiter = rateLimit({
 });
 
 const conditionalAuthLimit = ah(async function conditionalAuthLimit(req, res, next) {
+  // Fails closed: limiting stays on unless an admin explicitly switched it off.
   const settings = await AppSetting.findById('app').lean();
-  if (!settings || !settings.authRateLimitEnabled) return next();
+  if (settings && settings.authRateLimitEnabled === false) return next();
   return authLimiter(req, res, next);
 });
 

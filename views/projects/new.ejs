@@ -44,6 +44,8 @@
       <div class="panel-header"><h3 class="panel-title">Settings</h3></div>
       <div class="panel-body form-stack">
 
+        <%- include('_extra-fields', { p: typeof body !== 'undefined' ? body : {}, keyLocked: false }) %>
+
         <div class="form-group">
           <label for="status" class="form-label">Status</label>
           <select id="status" name="status" class="form-select">

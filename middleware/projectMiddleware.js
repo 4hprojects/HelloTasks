@@ -1,16 +1,17 @@
 const Project = require('../models/Project');
 const Task = require('../models/Task');
-const { isSystemAdmin, normalizeRole, ELEVATED_ROLES } = require('../utils/roles');
+const { isSystemAdmin, normalizeRole } = require('../utils/roles');
 
 async function requireProjectMember(req, res, next) {
   try {
     const project = await Project.findById(req.params.projectId || req.params.id)
-      .populate('members.user', 'fullName email globalRole accountStatus');
+      .populate('members.user', 'fullName email globalRole systemRole accountStatus notificationPrefs');
     if (!project) return res.status(404).render('errors/404', { title: '404 Not Found' });
 
     const sysAdmin = isSystemAdmin(req.user);
+    // Members whose user record is gone populate as null: ignore them.
     const memberEntry = project.members.find(
-      m => m.user._id.toString() === req.user._id.toString()
+      m => m.user && m.user._id.toString() === req.user._id.toString()
     );
 
     if (!sysAdmin && !memberEntry) {
@@ -47,7 +48,7 @@ async function loadTask(req, res, next) {
  * Use after loadTask on every route that reads or writes task content.
  */
 function canSeeTask(req) {
-  return req.task.isVisibleTo(req.user) || ELEVATED_ROLES.includes(req.projectRole);
+  return require('../services/taskPolicy').canSeeTask(req.user, req.projectRole, req.task);
 }
 
 function requireTaskVisible(req, res, next) {

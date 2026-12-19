@@ -1,0 +1,62 @@
+<%
+  // Params: t (task values or form body), taskTypes, milestones, candidateTasks, canManage
+  const val = k => (t && t[k] !== undefined && t[k] !== null) ? t[k] : '';
+  const idStr = v => v ? (v._id || v).toString() : '';
+  const labelsText = t && t.labelsText !== undefined ? t.labelsText : ((t && t.labels) || []).join(', ');
+  const depIds = ((t && t.dependsOn) ? [].concat(t.dependsOn) : []).map(idStr);
+  const lockedAttr = canManage ? '' : 'disabled';
+%>
+<div class="form-group">
+  <label for="type" class="form-label">Type</label>
+  <select id="type" name="type" class="form-select">
+    <% taskTypes.forEach(ty => { %>
+      <option value="<%= ty %>" <%= (val('type') || 'task') === ty ? 'selected' : '' %>><%= ty.charAt(0).toUpperCase() + ty.slice(1) %></option>
+    <% }) %>
+  </select>
+</div>
+
+<div class="form-group">
+  <label for="labelsText" class="form-label">Labels <span class="form-label-optional">comma-separated</span></label>
+  <input type="text" id="labelsText" name="labelsText" class="form-input" maxlength="300" placeholder="frontend, hellorun" value="<%= labelsText %>" />
+</div>
+
+<% if (milestones && milestones.length) { %>
+<div class="form-group">
+  <label for="milestoneId" class="form-label">Milestone</label>
+  <select id="milestoneId" name="milestoneId" class="form-select" <%= lockedAttr %>>
+    <option value="">None</option>
+    <% milestones.forEach(m => { %>
+      <option value="<%= m._id %>" <%= idStr(t && (t.milestone || t.milestoneId)) === m._id.toString() ? 'selected' : '' %>><%= m.name %></option>
+    <% }) %>
+  </select>
+</div>
+<% } %>
+
+<% if (candidateTasks && candidateTasks.length) { %>
+<div class="form-group">
+  <label for="parentId" class="form-label">Parent task <span class="form-label-optional">makes this a subtask</span></label>
+  <select id="parentId" name="parentId" class="form-select" <%= lockedAttr %>>
+    <option value="">None</option>
+    <% candidateTasks.filter(c => !c.parent).forEach(c => { %>
+      <option value="<%= c._id %>" <%= idStr(t && (t.parent || t.parentId)) === c._id.toString() ? 'selected' : '' %>><%= c.ticket %> <%= c.title %></option>
+    <% }) %>
+  </select>
+</div>
+<div class="form-group">
+  <label for="dependsOn" class="form-label">Depends on <span class="form-label-optional">must be finished before review</span></label>
+  <select id="dependsOn" name="dependsOn" class="form-select" multiple size="4" <%= lockedAttr %>>
+    <% candidateTasks.forEach(c => { %>
+      <option value="<%= c._id %>" <%= depIds.includes(c._id.toString()) ? 'selected' : '' %>><%= c.ticket %> <%= c.title %></option>
+    <% }) %>
+  </select>
+</div>
+<% } %>
+
+<div class="form-group">
+  <label for="ownerAction" class="form-label">Owner action <span class="form-label-optional">e.g. OA-004</span></label>
+  <input type="text" id="ownerAction" name="ownerAction" class="form-input" maxlength="40" pattern="[A-Za-z0-9-]*" value="<%= val('ownerAction') %>" <%= lockedAttr %> />
+  <span class="form-hint">Set when the task waits on the project owner.</span>
+</div>
+<% if (!canManage) { %>
+  <p class="form-hint">Milestone, parent, dependencies, assignee and approval settings are managed by project managers.</p>
+<% } %>
